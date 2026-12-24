@@ -12,72 +12,235 @@ import (
 	"rex-wave/internal/ui"
 )
 
-var errNoLibrary = errors.New("no library found: open this block with the path of a .cdb file")
+var (
+	errNoLibrary = errors.New("no library found: open this block with the path of a .cdb file")
+	errNoPlayer  = errors.New("No player is open. Start one with: rex block new noah.wave.player")
+)
 
-func (h *host) browse(ctx context.Context, b *block, dbPath string) error {
-	table := &ui.Table{}
-	var loaded os.FileInfo
-	refresh := func() error {
-		if dbPath == "" {
-			path, _ := h.playing()
-			if dbPath = library.Find(path); dbPath == "" {
-				return errNoLibrary
-			}
+// ! carried is a drag that may end in another block. Rex sends the release to the block where the drag began,
+// ! so the tracks stay available for a moment for the block under the pointer to take.
+type carried struct {
+	from     *block
+	entries  []library.Entry
+	released time.Time
+}
+
+const dropWindow = 1500 * time.Millisecond
+
+func (h *host) carry(from *block, entries []library.Entry, handoff bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	mine := h.carried != nil && h.carried.from == from
+	switch {
+	case entries != nil:
+		h.carried = &carried{from: from, entries: entries}
+	case mine && handoff:
+		h.carried.released = time.Now()
+	case mine && h.carried.released.IsZero():
+		h.carried = nil
+	}
+}
+
+func (h *host) carriedTo(b *block, take bool) (entries []library.Entry, released bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c := h.carried
+	if c == nil || c.from == b {
+		return nil, false
+	}
+	released = !c.released.IsZero()
+	if released && time.Since(c.released) > dropWindow {
+		h.carried = nil
+		return nil, false
+	}
+	if take {
+		h.carried = nil
+	}
+	return c.entries, released
+}
+
+type browser struct {
+	host    *host
+	block   *block
+	table   *ui.Table
+	path    string
+	loaded  os.FileInfo
+	history []ui.Edit
+}
+
+func (b *browser) refresh(ctx context.Context) error {
+	if b.path == "" {
+		playing, _ := b.host.playing()
+		if b.path = library.Find(playing); b.path == "" {
+			return errNoLibrary
 		}
-		info, err := os.Stat(dbPath)
-		if err != nil {
-			return fmt.Errorf("opening library: %w", err)
-		}
-		if loaded != nil && os.SameFile(info, loaded) && info.ModTime().Equal(loaded.ModTime()) {
-			return nil
-		}
-		lists, err := library.List(ctx, dbPath)
-		if err != nil {
-			return err
-		}
-		loaded = info
-		table.Message = ""
-		table.Load(lists)
+	}
+	info, err := os.Stat(b.path)
+	if err != nil {
+		return fmt.Errorf("opening library: %w", err)
+	}
+	if b.loaded != nil && os.SameFile(info, b.loaded) && info.ModTime().Equal(b.loaded.ModTime()) {
 		return nil
 	}
+	lists, err := library.List(ctx, b.path)
+	if err != nil {
+		return err
+	}
+	b.loaded = info
+	b.table.Load(lists)
+	return nil
+}
+
+func (b *browser) save(ctx context.Context, edit *ui.Edit) error {
+	if edit == nil {
+		return nil
+	}
+	err := library.SetPlaylist(ctx, b.path, edit.Playlist, edit.Before, edit.After)
+	b.loaded = nil
+	if err := errors.Join(err, b.refresh(ctx)); err != nil {
+		return err
+	}
+	b.table.Select(edit.First, edit.Count)
+	return nil
+}
+
+func (b *browser) edit(ctx context.Context, edit *ui.Edit) error {
+	if err := b.save(ctx, edit); err != nil || edit == nil {
+		return err
+	}
+	b.history = append(b.history, *edit)
+	return nil
+}
+
+func (b *browser) undo(ctx context.Context) error {
+	if len(b.history) == 0 {
+		b.table.Notice = "Nothing to undo in this block"
+		return nil
+	}
+	last := b.history[len(b.history)-1]
+	b.history = b.history[:len(b.history)-1]
+	b.table.Show(last.Playlist)
+	last.Before, last.After, last.First, last.Count = last.After, last.Before, 0, 0
+	if err := b.save(ctx, &last); err != nil {
+		return err
+	}
+	b.table.Notice = "Undone"
+	return nil
+}
+
+func (b *browser) play(pick ui.Pick) error {
+	player := b.host.player()
+	if player == nil {
+		return errNoPlayer
+	}
+	c := command{Open: pick.Path, From: resume{at: pick.At}}
+	if pick.Seek {
+		c = command{Seek: &pick.At}
+	}
+	deliver(player.done, player.commands, c)
+	return nil
+}
+
+func (b *browser) handle(ctx context.Context, e ui.Event) (quit bool, err error) {
+	if entries, released := b.host.carriedTo(b.block, false); entries != nil {
+		switch {
+		case e.Kind == ui.Drop, e.Kind == ui.Release, e.Kind == ui.Drag && released:
+			b.host.carriedTo(b.block, true)
+			edit, err := b.table.Insert(entries, e.Y)
+			if err != nil {
+				return false, err
+			}
+			return false, b.edit(ctx, edit)
+		case e.Kind == ui.Hover, e.Kind == ui.Drag:
+			b.table.Hover(e.Y)
+			return false, nil
+		}
+	}
+	action := b.table.Handle(e)
+	b.host.carry(b.block, b.table.Dragging(), action.Handoff)
+	switch {
+	case action.Quit:
+		return true, nil
+	case action.Pick != ui.Pick{}:
+		return false, b.play(action.Pick)
+	case action.Edit != nil:
+		return false, b.edit(ctx, action.Edit)
+	case action.Undo:
+		return false, b.undo(ctx)
+	case action.Copy:
+		entries := b.table.Selected()
+		b.host.copy(entries)
+		b.table.Notice = fmt.Sprintf("Copied %d. Press v in a playlist to paste", len(entries))
+	case action.Paste:
+		edit, err := b.table.Paste(b.host.copied())
+		if err != nil {
+			return false, err
+		}
+		return false, b.edit(ctx, edit)
+	case action.New != "":
+		id, err := library.NewPlaylist(ctx, b.path, action.New)
+		if err != nil {
+			return false, err
+		}
+		return false, errors.Join(b.refresh(ctx), b.block.send(blockMessage{Block: b.block.id, Split: id}))
+	case action.Split != "":
+		return false, b.block.send(blockMessage{Block: b.block.id, Split: action.Split})
+	}
+	return false, nil
+}
+
+func (h *host) copy(entries []library.Entry) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.clipboard = entries
+}
+
+func (h *host) copied() []library.Entry {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.clipboard
+}
+
+func (h *host) browse(ctx context.Context, bl *block, dbPath, playlist string) error {
+	b := &browser{host: h, block: bl, table: &ui.Table{}, path: dbPath}
+	defer h.carry(bl, nil, false)
 	tick := time.NewTicker(time.Second / 4)
 	defer tick.Stop()
-	failed := refresh()
+	failed := b.refresh(ctx)
+	if failed == nil && playlist != "" && !b.table.Show(playlist) {
+		failed = fmt.Errorf("there is no playlist called %s", playlist)
+	}
 	for {
 		if failed != nil {
-			table.Message = failed.Error()
+			b.table.Message = failed.Error()
 			failed = nil
 		}
-		table.Playing, table.Position = h.playing()
-		if err := b.paint(table.Frame(), status{Path: dbPath, Title: filepath.Base(dbPath)}); err != nil {
+		b.table.Playing, b.table.Position = h.playing()
+		list := b.table.Playlist()
+		now := status{Path: b.path, Title: filepath.Base(b.path), Playlist: list.ID}
+		if list.ID != "" {
+			now.Title = list.Name + " - " + now.Title
+		}
+		if err := bl.paint(b.table.Frame(), now); err != nil {
 			return err
 		}
 		select {
 		case <-ctx.Done():
 			return nil
-		case z := <-b.sizes:
-			table.Width, table.Height = z.width, z.height
-		case <-b.commands:
-		case e := <-b.events:
-			pick, quit := table.Handle(e)
+		case z := <-bl.sizes:
+			b.table.Width, b.table.Height = z.width, z.height
+		case <-bl.commands:
+		case e := <-bl.events:
+			quit, err := b.handle(ctx, e)
 			if quit {
 				return nil
 			}
-			if pick == (ui.Pick{}) {
-				continue
-			}
-			player := h.player()
-			if player == nil {
-				table.Message = "No player is open. Start one with: rex block new noah.wave.player"
-				continue
-			}
-			c := command{Open: pick.Path, From: resume{at: pick.At}}
-			if pick.Seek {
-				c = command{Seek: &pick.At}
-			}
-			deliver(player.done, player.commands, c)
+			failed = err
 		case <-tick.C:
-			failed = refresh()
+			failed = b.refresh(ctx)
+			if entries, _ := h.carriedTo(bl, false); entries == nil && b.table.Dragging() == nil {
+				b.table.Hover(-1)
+			}
 		}
 	}
 }

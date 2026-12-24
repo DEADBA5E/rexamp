@@ -17,27 +17,30 @@ import (
 
 	"rex-wave/internal/audio"
 	"rex-wave/internal/control"
+	"rex-wave/internal/library"
 	"rex-wave/internal/ui"
 )
 
 type hostMessage struct {
-	Block   string   `json:"block"`
-	Close   bool     `json:"close"`
-	Library *string  `json:"library"`
-	At      float64  `json:"at"`
-	Paused  bool     `json:"paused"`
-	Key     string   `json:"key"`
-	Shift   bool     `json:"shift"`
-	Mouse   string   `json:"mouse"`
-	X       int      `json:"x"`
-	Y       int      `json:"y"`
-	Size    []int    `json:"size"`
-	Open    string   `json:"open"`
-	Seek    *float64 `json:"seek"`
-	Toggle  bool     `json:"toggle"`
+	Block    string   `json:"block"`
+	Close    bool     `json:"close"`
+	Library  *string  `json:"library"`
+	Playlist string   `json:"playlist"`
+	At       float64  `json:"at"`
+	Paused   bool     `json:"paused"`
+	Key      string   `json:"key"`
+	Shift    bool     `json:"shift"`
+	Mouse    string   `json:"mouse"`
+	X        int      `json:"x"`
+	Y        int      `json:"y"`
+	Size     []int    `json:"size"`
+	Open     string   `json:"open"`
+	Seek     *float64 `json:"seek"`
+	Toggle   bool     `json:"toggle"`
 }
 
 type status struct {
+	Playlist string  `json:"playlist"`
 	Path     string  `json:"path"`
 	Title    string  `json:"title"`
 	Position float64 `json:"position"`
@@ -45,6 +48,7 @@ type status struct {
 }
 
 type blockMessage struct {
+	Split  string             `json:"split,omitempty"`
 	Block  string             `json:"block"`
 	Closed bool               `json:"closed,omitempty"`
 	Height int                `json:"height,omitempty"`
@@ -73,7 +77,7 @@ func (b *block) Commands() <-chan command { return b.commands }
 
 var (
 	namedKeys  = map[string]ui.Kind{"left": ui.Left, "right": ui.Right, "up": ui.Up, "down": ui.Down}
-	mouseKinds = map[string]ui.Kind{"press": ui.Press, "move": ui.Drag, "release": ui.Release, "wheelup": ui.WheelUp, "wheeldown": ui.WheelDown}
+	mouseKinds = map[string]ui.Kind{"press": ui.Press, "move": ui.Drag, "release": ui.Release, "wheelup": ui.WheelUp, "wheeldown": ui.WheelDown, "hover": ui.Hover, "drop": ui.Drop}
 )
 
 func deliver[T any](done <-chan struct{}, to chan<- T, value T) {
@@ -102,7 +106,7 @@ func (b *block) receive(m hostMessage) {
 		deliver(b.done, b.commands, command{Open: m.Open, From: resume{at: m.At, paused: m.Paused}, Seek: m.Seek, Toggle: m.Toggle})
 	}
 	if kind, ok := mouseKinds[m.Mouse]; ok {
-		deliver(b.done, b.events, ui.Event{Kind: kind, X: m.X, Y: m.Y})
+		deliver(b.done, b.events, ui.Event{Kind: kind, Shift: m.Shift, X: m.X, Y: m.Y})
 	}
 	if kind, ok := namedKeys[m.Key]; ok {
 		deliver(b.done, b.events, ui.Event{Kind: kind, Shift: m.Shift})
@@ -163,9 +167,11 @@ type host struct {
 	send   func(blockMessage) error
 	wait   sync.WaitGroup
 
-	mu     sync.Mutex
-	blocks map[string]*block
-	active *block
+	mu        sync.Mutex
+	blocks    map[string]*block
+	active    *block
+	carried   *carried
+	clipboard []library.Entry
 }
 
 func (h *host) receive(ctx context.Context, m hostMessage) {
@@ -179,7 +185,7 @@ func (h *host) receive(ctx context.Context, m hostMessage) {
 		return
 	}
 	if b == nil {
-		b = h.start(ctx, m.Block, m.Library)
+		b = h.start(ctx, m)
 	}
 	if b.session != nil && (h.active == nil || m.Open != "" || m.Key != "" || m.Mouse != "") {
 		h.active = b
@@ -188,15 +194,16 @@ func (h *host) receive(ctx context.Context, m hostMessage) {
 	deliver(b.done, b.inbox, m)
 }
 
-func (h *host) start(ctx context.Context, id string, libraryPath *string) *block {
+func (h *host) start(ctx context.Context, m hostMessage) *block {
+	id := m.Block
 	server := ctx
 	ctx, stop := context.WithCancel(ctx)
 	b := &block{
 		id: id, send: h.send, done: ctx.Done(), stop: stop,
 		inbox: make(chan hostMessage, 64), events: make(chan ui.Event), sizes: make(chan size), commands: make(chan command),
 	}
-	run := func() error { return h.browse(ctx, b, *libraryPath) }
-	if libraryPath == nil {
+	run := func() error { return h.browse(ctx, b, *m.Library, m.Playlist) }
+	if m.Library == nil {
 		b.session = newSession(h.dbPath, h.output)
 		run = func() error { return h.play(ctx, b) }
 	}

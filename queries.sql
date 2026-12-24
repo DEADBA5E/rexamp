@@ -26,7 +26,7 @@ WHERE analysis_uuid = ? AND beat IS NOT NULL AND kind IS NOT NULL
 ORDER BY beat;
 
 -- name: LibraryTracks :many
-SELECT p.uuid AS playlist_uuid, p.name AS playlist, ct.track_uuid, ct.file_path, t.title, ar.name AS artist,
+SELECT pt.playlist_uuid, ct.uuid AS catalog_track_uuid, ct.catalog_uuid, ct.track_uuid, ct.file_path, t.title, ar.name AS artist,
   a.bpm_100 AS analysis_bpm_100, t.bpm_100, a."key" AS analysis_key, t."key", t.duration,
   (SELECT w.data FROM waveforms w WHERE w.analysis_uuid = a.uuid AND w.kind = 'PWV6' LIMIT 1) AS overview
 FROM catalog_tracks ct
@@ -37,3 +37,36 @@ LEFT JOIN catalog_playlist_tracks pt ON pt.catalog_track_uuid = ct.uuid
 LEFT JOIN catalog_playlists p ON p.uuid = pt.playlist_uuid
 WHERE ct.file_path IS NOT NULL
 ORDER BY p.position, p.name, p.uuid, pt.position, ct.file_path;
+
+-- name: Playlists :many
+SELECT uuid, catalog_uuid, name FROM catalog_playlists
+WHERE kind = 'playlist'
+ORDER BY position, name, uuid;
+
+-- name: PlaylistTracks :many
+SELECT catalog_track_uuid FROM catalog_playlist_tracks
+WHERE playlist_uuid = ?
+ORDER BY position;
+
+-- name: PlaylistCatalog :one
+SELECT catalog_uuid FROM catalog_playlists WHERE uuid = ?;
+
+-- name: ClearPlaylist :exec
+DELETE FROM catalog_playlist_tracks WHERE playlist_uuid = ?;
+
+-- name: AddPlaylistTrack :exec
+INSERT INTO catalog_playlist_tracks (catalog_track_uuid, catalog_uuid, playlist_uuid, position)
+VALUES (?, ?, ?, ?);
+
+-- ! A playlist can only hold tracks of its own catalog, so a new one goes where the tracks are.
+-- name: LargestCatalog :one
+SELECT catalog_uuid FROM catalog_tracks
+WHERE file_path IS NOT NULL
+GROUP BY catalog_uuid
+ORDER BY count(*) DESC, catalog_uuid
+LIMIT 1;
+
+-- name: AddPlaylist :exec
+INSERT INTO catalog_playlists (uuid, catalog_uuid, kind, name, position)
+SELECT sqlc.arg(uuid), sqlc.arg(catalog_uuid), 'playlist', sqlc.arg(name), coalesce(max(position), 0) + 1
+FROM catalog_playlists WHERE catalog_uuid = sqlc.arg(catalog_uuid);

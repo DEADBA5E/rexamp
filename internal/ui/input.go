@@ -19,6 +19,8 @@ const (
 	Release
 	WheelUp
 	WheelDown
+	Hover
+	Drop
 )
 
 type Event struct {

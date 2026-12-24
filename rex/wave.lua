@@ -30,6 +30,31 @@ local function style(foreground, background, reverse)
   return styles[key]
 end
 
+local function session_of(block)
+  if block.cache.session then return block.cache.session end
+  for _, session in ipairs((rex.call("session.list", {}) or {}).sessions or {}) do
+    for _, other in ipairs((rex.call("session.list_blocks", { session_id = session.session_id }) or {}).blocks or {}) do
+      if other.block_id == block.id then
+        block.cache.session = session.session_id
+        return session.session_id
+      end
+    end
+  end
+end
+
+local function open_beside(block, playlist)
+  local wide = (block.cache.width or 0) >= 130
+  local _, problem = rex.call("session.new_split", {
+    session_id = session_of(block),
+    anchor_id = block.id,
+    direction = wide and "horizontal" or "vertical",
+    side = "after",
+    focus = true,
+    layout = { block = { flavor = "noah.wave.library", options = { path = block.state.library, playlist = playlist } } },
+  })
+  if problem then rex.log("warn", "wave: opening a playlist: " .. tostring(problem)) end
+end
+
 local function receive(line)
   local message = rex.json.decode(line)
   local block = blocks[message.block]
@@ -39,6 +64,8 @@ local function receive(line)
     block:close()
     return
   end
+  -- ! Rex refuses API calls while it reads a process, so this waits for a callback of the block.
+  if message.split then block:after(0.01, function() open_beside(block, message.split) end) end
   if message.height then block.cache.rows = {} end
   for y, runs in pairs(message.rows or {}) do
     local spans = {}
@@ -49,7 +76,7 @@ local function receive(line)
   if status then
     if status.path ~= "" then
       if block.cache.library then
-        block.state.library = status.path
+        block.state.library, block.state.playlist = status.path, status.playlist
       else
         block.state.path, block.state.position, block.state.playing = status.path, status.position, status.playing
       end
@@ -114,7 +141,7 @@ local function revive()
   for _, block in pairs(blocks) do
     if block.cache.error then
       block.cache.error = nil
-      send(block, { library = block.cache.library and (block.state.library or "") or nil })
+      send(block, block.cache.library and { library = block.state.library or "", playlist = block.state.playlist } or {})
       if block.cache.width then send(block, { size = { block.cache.width, block.cache.height } }) end
       if block.state.path then
         send(block, { open = block.state.path, at = block.state.position or 0, paused = not block.state.playing })
@@ -187,7 +214,67 @@ local function mouse(self, event)
   elseif kind == "press" and event.button ~= "left" then
     return
   end
-  send(self, { mouse = kind, x = event.x - 1, y = event.y - 1 })
+  local shift = tostring(event.mods or ""):find("shift", 1, true) ~= nil
+  send(self, { mouse = kind, x = event.x - 1, y = event.y - 1, shift = shift })
+end
+
+local function rects(node, found)
+  if node.block_id then found[node.block_id] = node.rect end
+  if node.split then
+    rects(node.split.before, found)
+    rects(node.split.after, found)
+  end
+  return found
+end
+
+local function layout_around(self)
+  local view = rex.call("session.view", { session_id = session_of(self) }) or {}
+  for _, window in ipairs(view.windows or {}) do
+    for _, layer in ipairs(window.layers or {}) do
+      local found = layer.layout and rects(layer.layout, {}) or {}
+      if found[self.id] then return found end
+    end
+  end
+  return {}
+end
+
+-- ! Rex keeps a drag's position inside the block where it began, so a drag that left is one on the edge.
+-- ! This finds the library block touching that edge, and the row beside the pointer if they are side by side.
+local function neighbour(self, event)
+  local dx = event.x <= 1 and -1 or event.x >= (self.cache.width or 0) and 1 or 0
+  local dy = event.y <= 1 and -1 or event.y >= (self.cache.height or 0) and 1 or 0
+  if dx == 0 and dy == 0 then return end
+  self.cache.around = self.cache.around or layout_around(self)
+  local mine = self.cache.around[self.id]
+  if not mine then return end
+  local near = 0.01
+  local down = (self.cache.height + 4) / mine[4]
+  local x = dx < 0 and mine[1] - near or dx > 0 and mine[1] + mine[3] + near or mine[1] + mine[3] * event.x / self.cache.width
+  local y = mine[2] + event.y / down
+  if dx == 0 then y = dy < 0 and mine[2] - near or mine[2] + mine[4] + near end
+  for id, rect in pairs(self.cache.around) do
+    local other = blocks[id]
+    if other and other ~= self and other.cache.library
+      and x >= rect[1] and x < rect[1] + rect[3] and y >= rect[2] and y < rect[2] + rect[4] then
+      return other, dx == 0 and 100000 or math.floor((y - rect[2]) * down + 0.5) - 1
+    end
+  end
+end
+
+local function library_mouse(self, event)
+  if event.kind == "press" then self.cache.around = nil end
+  mouse(self, event)
+  if event.kind ~= "move" and event.kind ~= "release" then return end
+  local target, y = neighbour(self, event)
+  if self.cache.hovered and self.cache.hovered ~= target then send(self.cache.hovered, { mouse = "hover", y = -1 }) end
+  self.cache.hovered = target
+  if not target then return end
+  send(target, { mouse = "hover", x = 1, y = y })
+  if event.kind == "release" then
+    self.cache.hovered = nil
+    -- ! The block under the pointer knows the exact row, so it gets a moment to take the tracks first.
+    self:after(0.2, function() send(target, { mouse = "drop", x = 1, y = y }) end)
+  end
 end
 
 player.on.mouse = mouse
@@ -232,19 +319,23 @@ local library = rex.block_type({
   name = "noah.wave.library",
   title = "Music Library",
   description = "Lists a .cdb music library by BPM, key and more, and plays tracks in the audio player.",
-  options = { path = "string?" },
-  repeats = { "up", "down" },
+  options = { path = "string?", playlist = "string?" },
+  repeats = { "up", "down", "shift+up", "shift+down" },
   create = function(self)
     blocks[self.id] = self
     self.cache.rows, self.cache.library = {}, true
-    send(self, { library = self.state.library or self.options.path or "" })
+    send(self, {
+      library = self.state.library or self.options.path or "",
+      playlist = self.state.playlist or self.options.playlist,
+    })
   end,
   draw = draw,
   close = close,
 })
-library.on.mouse = mouse
+library.on.mouse = library_mouse
 
 for _, key in ipairs({ "left", "right", "up", "down" }) do bind(library, key, { key = key }) end
+for _, key in ipairs({ "up", "down" }) do bind(library, "shift+" .. key, { key = key, shift = true }) end
 for name, key in pairs({ enter = "\r", tab = "\t", backspace = "\127", escape = "\27", space = " " }) do
   bind(library, name, { key = key })
 end

@@ -63,9 +63,11 @@ func escapeGlob(path string) string {
 	return string(out)
 }
 
-// ! The library belongs to another program, so it is opened read-only and its journal mode is left alone.
-func dsn(path string) string {
-	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"}
+// ! The library belongs to another program, so its journal mode is left alone. Only playlist edits open it for writing.
+func dsn(path string) string { return dsnMode(path, "ro") }
+
+func dsnMode(path, mode string) string {
+	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=" + mode + "&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"}
 	return u.String()
 }
 
