@@ -1,0 +1,10 @@
+version: "2"
+sql:
+  - engine: sqlite
+    schema: schema
+    queries: queries.sql
+    gen:
+      go:
+        package: cdb
+        out: internal/cdb
+        emit_pointers_for_null_types: true

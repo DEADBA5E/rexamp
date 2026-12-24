@@ -1,0 +1,285 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"math"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"rex-wave/internal/audio"
+	"rex-wave/internal/control"
+	"rex-wave/internal/ui"
+)
+
+type hostMessage struct {
+	Block   string   `json:"block"`
+	Close   bool     `json:"close"`
+	Library *string  `json:"library"`
+	At      float64  `json:"at"`
+	Paused  bool     `json:"paused"`
+	Key     string   `json:"key"`
+	Shift   bool     `json:"shift"`
+	Mouse   string   `json:"mouse"`
+	X       int      `json:"x"`
+	Y       int      `json:"y"`
+	Size    []int    `json:"size"`
+	Open    string   `json:"open"`
+	Seek    *float64 `json:"seek"`
+	Toggle  bool     `json:"toggle"`
+}
+
+type status struct {
+	Path     string  `json:"path"`
+	Title    string  `json:"title"`
+	Position float64 `json:"position"`
+	Playing  bool    `json:"playing"`
+}
+
+type blockMessage struct {
+	Block  string             `json:"block"`
+	Closed bool               `json:"closed,omitempty"`
+	Height int                `json:"height,omitempty"`
+	Rows   map[string][][]any `json:"rows,omitempty"`
+	Status *status            `json:"status,omitempty"`
+}
+
+type block struct {
+	id       string
+	send     func(blockMessage) error
+	session  *session
+	done     <-chan struct{}
+	stop     context.CancelFunc
+	inbox    chan hostMessage
+	events   chan ui.Event
+	sizes    chan size
+	commands chan command
+	shown    [][]ui.Run
+	status   status
+}
+
+func (b *block) Events() <-chan ui.Event  { return b.events }
+func (b *block) Sizes() <-chan size       { return b.sizes }
+func (b *block) Commands() <-chan command { return b.commands }
+
+var (
+	namedKeys  = map[string]ui.Kind{"left": ui.Left, "right": ui.Right, "up": ui.Up, "down": ui.Down}
+	mouseKinds = map[string]ui.Kind{"press": ui.Press, "move": ui.Drag, "release": ui.Release, "wheelup": ui.WheelUp, "wheeldown": ui.WheelDown}
+)
+
+func deliver[T any](done <-chan struct{}, to chan<- T, value T) {
+	select {
+	case to <- value:
+	case <-done:
+	}
+}
+
+func (b *block) pump() {
+	for {
+		select {
+		case m := <-b.inbox:
+			b.receive(m)
+		case <-b.done:
+			return
+		}
+	}
+}
+
+func (b *block) receive(m hostMessage) {
+	if len(m.Size) == 2 {
+		deliver(b.done, b.sizes, size{m.Size[0], m.Size[1]})
+	}
+	if m.Open != "" || m.Seek != nil || m.Toggle {
+		deliver(b.done, b.commands, command{Open: m.Open, From: resume{at: m.At, paused: m.Paused}, Seek: m.Seek, Toggle: m.Toggle})
+	}
+	if kind, ok := mouseKinds[m.Mouse]; ok {
+		deliver(b.done, b.events, ui.Event{Kind: kind, X: m.X, Y: m.Y})
+	}
+	if kind, ok := namedKeys[m.Key]; ok {
+		deliver(b.done, b.events, ui.Event{Kind: kind, Shift: m.Shift})
+	} else if r, n := utf8.DecodeRuneInString(m.Key); n > 0 && n == len(m.Key) {
+		deliver(b.done, b.events, ui.Event{Kind: ui.Rune, Rune: r})
+	}
+}
+
+func (b *block) Show(s *session) error {
+	now := status{Path: s.path, Title: s.model.Track.Title}
+	if s.player != nil {
+		now.Position, now.Playing = math.Floor(s.player.Position()), s.player.Playing()
+	} else {
+		now.Position, now.Playing = math.Floor(s.resume.at), s.path != "" && !s.resume.paused
+	}
+	return b.paint(s.model.Frame(), now)
+}
+
+func (b *block) paint(frame ui.Frame, now status) error {
+	out := blockMessage{Block: b.id}
+	if len(frame) != len(b.shown) {
+		b.shown = make([][]ui.Run, len(frame))
+		out.Height = len(frame)
+	}
+	for y := range frame {
+		runs := frame.Runs(y)
+		if slices.Equal(runs, b.shown[y]) {
+			continue
+		}
+		b.shown[y] = runs
+		if out.Rows == nil {
+			out.Rows = map[string][][]any{}
+		}
+		row := make([][]any, len(runs))
+		for i, r := range runs {
+			row[i] = []any{r.Text, r.Foreground, r.Background, r.Reverse}
+		}
+		out.Rows[strconv.Itoa(y+1)] = row
+	}
+	if now != b.status {
+		b.status = now
+		out.Status = &now
+	}
+	if out.Rows == nil && out.Status == nil && out.Height == 0 {
+		return nil
+	}
+	return b.send(out)
+}
+
+type host struct {
+	dbPath string
+	output func() (*audio.Output, error)
+	send   func(blockMessage) error
+	wait   sync.WaitGroup
+
+	mu     sync.Mutex
+	blocks map[string]*block
+	active *block
+}
+
+func (h *host) receive(ctx context.Context, m hostMessage) {
+	h.mu.Lock()
+	b := h.blocks[m.Block]
+	if m.Close {
+		if b != nil {
+			b.stop()
+		}
+		h.mu.Unlock()
+		return
+	}
+	if b == nil {
+		b = h.start(ctx, m.Block, m.Library)
+	}
+	if b.session != nil && (h.active == nil || m.Open != "" || m.Key != "" || m.Mouse != "") {
+		h.active = b
+	}
+	h.mu.Unlock()
+	deliver(b.done, b.inbox, m)
+}
+
+func (h *host) start(ctx context.Context, id string, libraryPath *string) *block {
+	server := ctx
+	ctx, stop := context.WithCancel(ctx)
+	b := &block{
+		id: id, send: h.send, done: ctx.Done(), stop: stop,
+		inbox: make(chan hostMessage, 64), events: make(chan ui.Event), sizes: make(chan size), commands: make(chan command),
+	}
+	run := func() error { return h.browse(ctx, b, *libraryPath) }
+	if libraryPath == nil {
+		b.session = newSession(h.dbPath, h.output)
+		run = func() error { return h.play(ctx, b) }
+	}
+	h.blocks[id] = b
+	go b.pump()
+	h.wait.Go(func() {
+		err := run()
+		stop()
+		h.mu.Lock()
+		delete(h.blocks, id)
+		if h.active == b {
+			h.active = nil
+			for _, other := range h.blocks {
+				if other.session != nil {
+					h.active = other
+				}
+			}
+		}
+		h.mu.Unlock()
+		if err == nil && server.Err() == nil {
+			err = h.send(blockMessage{Block: id, Closed: true})
+		}
+		if err != nil {
+			slog.Error("block stopped", "block", id, "err", err)
+		}
+	})
+	return b
+}
+
+func (h *host) play(ctx context.Context, b *block) error {
+	err := b.session.run(ctx, b, nil, time.Second/20)
+	if b.session.player != nil {
+		b.session.player.Pause()
+	}
+	return err
+}
+
+func (h *host) fromBrowser(path string) string {
+	h.mu.Lock()
+	b := h.active
+	h.mu.Unlock()
+	if b == nil {
+		return ""
+	}
+	if path == "" {
+		return b.session.playing.Load().(string)
+	}
+	deliver(b.done, b.commands, command{Open: path})
+	return path
+}
+
+func serve(ctx context.Context, in io.Reader, out io.Writer, dbPath string, volume float64) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	encoder := json.NewEncoder(out)
+	encoder.SetEscapeHTML(false)
+	var writing sync.Mutex
+	h := &host{
+		dbPath: dbPath,
+		output: openOutput(volume),
+		blocks: map[string]*block{},
+		send: func(m blockMessage) error {
+			writing.Lock()
+			defer writing.Unlock()
+			if err := encoder.Encode(m); err != nil {
+				return fmt.Errorf("sending to block: %w", err)
+			}
+			return nil
+		},
+	}
+	socket, err := control.SocketPath()
+	if err == nil {
+		err = control.Listen(ctx, socket, h.fromBrowser)
+	}
+	if err != nil {
+		slog.Warn("not taking files from the browser", "err", err)
+	}
+	lines := bufio.NewScanner(in)
+	for lines.Scan() {
+		var m hostMessage
+		if err := json.Unmarshal(lines.Bytes(), &m); err != nil || m.Block == "" {
+			slog.Warn("ignoring message", "message", lines.Text(), "err", err)
+			continue
+		}
+		h.receive(ctx, m)
+	}
+	cancel()
+	h.wait.Wait()
+	if err := lines.Err(); err != nil {
+		return fmt.Errorf("reading from rex: %w", err)
+	}
+	return nil
+}
