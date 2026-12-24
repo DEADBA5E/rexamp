@@ -37,11 +37,29 @@ After rebuilding only the binary, run `pkill -f 'wave serve'` and press a key in
 | Tab | Next playlist |
 | Left / Right | Page up / down |
 
+### Playlists
+
+Press `n` in the library to name a new playlist. It opens in its own block. `w` does the same for the playlist you are looking at, and so does:
+
+    rex block new noah.wave.library '{"path":"/music/library.cdb","playlist":"NYE"}'
+
+Drag tracks from one library block to another to add them. Between blocks side by side they land on the row under the pointer. Between blocks one above the other they go at the end, because Rex does not report where a drag is once it leaves its block.
+
+| Input | Action |
+| --- | --- |
+| Drag, Shift+Up / Shift+Down | Reorder, when sorted by # |
+| x, Shift+click | Mark several tracks to drag, move or copy together |
+| y, then v | Copy, then paste into any playlist |
+| Backspace | Remove from the playlist |
+| u | Undo changes made in this block |
+
+Changes are saved to the `.cdb` library straight away. `.m3u` files are not changed.
+
 The player's methods are `open`, `seek`, `toggle` and `status`.
 
 ## Use
 
-Needs `ffmpeg` on the PATH. If a `*.cdb` library sits above the file and lists it, the waveform, beats, cues and phrases come from there, read-only. Otherwise the waveform is computed from the audio.
+Needs `ffmpeg` on the PATH. If a `*.cdb` library sits above the file and lists it, the waveform, beats, cues and phrases come from there. Otherwise the waveform is computed from the audio.
 
 | Input | Action |
 | --- | --- |

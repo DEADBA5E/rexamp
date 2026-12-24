@@ -46,7 +46,7 @@ INSERT INTO catalog_playlist_tracks (catalog_uuid, playlist_uuid, catalog_track_
 					t.Errorf("playlist %d = %q with %d tracks", i, l.Name, len(l.Entries))
 				}
 			}
-			want := Entry{ID: "t", Path: filepath.Join(filepath.Dir(path), "Set", "01. Ø [x].flac"), Title: "Title", Artist: "Artist", Key: "8A", BPM: 120.5}
+			want := Entry{ID: "t", CatalogTrack: "ct", Catalog: "c", Path: filepath.Join(filepath.Dir(path), "Set", "01. Ø [x].flac"), Title: "Title", Artist: "Artist", Key: "8A", BPM: 120.5}
 			got := lists[0].Entries[0]
 			if tt.name == "overview" {
 				if got.Overview == nil || len(got.Overview.Bands) != 2 || got.Overview.Duration() != 2 {

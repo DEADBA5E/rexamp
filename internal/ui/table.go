@@ -2,6 +2,7 @@ package ui
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -24,8 +25,14 @@ const (
 	keyTab    = 9
 	keyEscape = 27
 	tableTop  = 2
+	dropping  = color(0x1f6f43)
 
 	overviewColumn = 1
+)
+
+var (
+	errAllTracks = errors.New("All can't be edited: open a playlist, or press n to make one")
+	errNotOrder  = errors.New("Press o to sort by # first, and Escape to clear a search, then move tracks")
 )
 
 // ! Pick is what the player should do: open Path at a time, or move the track it has open.
@@ -35,39 +42,242 @@ type Pick struct {
 	Seek bool
 }
 
+// ! Edit replaces a playlist's tracks, then selects the Count tracks from First.
+type Edit struct {
+	Playlist      string
+	Before, After []string
+	First, Count  int
+}
+
+type Action struct {
+	Pick        Pick
+	Edit        *Edit
+	New         string
+	Split       string
+	Handoff     bool
+	Copy, Paste bool
+	Undo, Quit  bool
+}
+
 type tableRow struct {
 	library.Entry
 	number int
 }
 
+type prompt int
+
+const (
+	noPrompt prompt = iota
+	findPrompt
+	namePrompt
+)
+
 type Table struct {
-	Playing, Message string
-	Position         float64
-	Width, Height    int
-	lists            []library.Playlist
-	list             int
-	sort             Sort
-	descending       bool
-	filter           string
-	filtering        bool
-	shown            []tableRow
-	scrubbing        string
-	cursor, offset   int
-	playingPath      string
-	playingID        string
+	Playing, Message, Notice string
+	Position                 float64
+	Width, Height            int
+	lists                    []library.Playlist
+	list                     int
+	sort                     Sort
+	descending               bool
+	filter, name             string
+	prompt                   prompt
+	shown                    []tableRow
+	marked                   map[int]bool
+	cursor, offset           int
+	scrubbing                string
+	pressed, over            int
+	dragging                 bool
+	playingPath, playingID   string
 }
 
 func (t *Table) Load(lists []library.Playlist) {
-	name := ""
-	if t.list < len(t.lists) {
-		name = t.lists[t.list].Name
-	}
+	current := t.Playlist().ID
 	if t.sort == 0 {
 		t.sort = ByBPM
 	}
 	t.lists, t.playingPath = lists, ""
-	t.list = max(0, slices.IndexFunc(lists, func(p library.Playlist) bool { return p.Name == name }))
+	t.list = max(0, slices.IndexFunc(lists, func(p library.Playlist) bool { return p.ID == current }))
 	t.refresh()
+}
+
+func (t *Table) Playlist() library.Playlist {
+	if t.list < len(t.lists) {
+		return t.lists[t.list]
+	}
+	return library.Playlist{}
+}
+
+// ! Show opens a playlist by ID or name, in its own order.
+func (t *Table) Show(playlist string) bool {
+	i := slices.IndexFunc(t.lists, func(p library.Playlist) bool {
+		return p.ID != "" && (p.ID == playlist || strings.EqualFold(p.Name, playlist))
+	})
+	if i < 0 {
+		return false
+	}
+	t.sort, t.descending = ByOrder, false
+	t.pick(i)
+	return true
+}
+
+func (t *Table) Select(first, count int) {
+	t.marked = nil
+	for i := range count {
+		if count > 1 {
+			t.mark(first + i + 1)
+		}
+	}
+	t.cursor = max(0, slices.IndexFunc(t.shown, func(r tableRow) bool { return r.number == first+1 }))
+}
+
+func (t *Table) mark(number int) {
+	if t.marked == nil {
+		t.marked = map[int]bool{}
+	}
+	t.marked[number] = true
+}
+
+func (t *Table) selection() []tableRow {
+	var rows []tableRow
+	for _, r := range t.shown {
+		if t.marked[r.number] {
+			rows = append(rows, r)
+		}
+	}
+	if len(rows) == 0 && t.cursor < len(t.shown) {
+		rows = append(rows, t.shown[t.cursor])
+	}
+	return rows
+}
+
+func (t *Table) Selected() []library.Entry {
+	var entries []library.Entry
+	for _, r := range t.selection() {
+		entries = append(entries, r.Entry)
+	}
+	return entries
+}
+
+// ! Dragging returns the tracks being dragged, if any.
+func (t *Table) Dragging() []library.Entry {
+	if !t.dragging {
+		return nil
+	}
+	return t.Selected()
+}
+
+func (t *Table) inOrder() bool { return t.sort == ByOrder && !t.descending && t.filter == "" }
+
+func (t *Table) editable() error {
+	switch {
+	case t.Playlist().ID == "":
+		return errAllTracks
+	case !t.inOrder():
+		return errNotOrder
+	}
+	return nil
+}
+
+// ! Hover marks where a drop from another block would land. A negative y removes the mark.
+func (t *Table) Hover(y int) {
+	t.over = 0
+	if y >= 0 && t.Playlist().ID != "" {
+		t.over = t.slot(y) + 1
+	}
+}
+
+func (t *Table) slot(y int) int {
+	return max(0, min(t.offset+y-tableTop, len(t.shown)))
+}
+
+// ! Insert adds tracks at row y, or at the end when the list isn't in its own order.
+func (t *Table) Insert(entries []library.Entry, y int) (*Edit, error) {
+	t.over = 0
+	list := t.Playlist()
+	if list.ID == "" {
+		return nil, errAllTracks
+	}
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	added := make([]string, len(entries))
+	for i, e := range entries {
+		if e.Catalog != list.Catalog {
+			return nil, fmt.Errorf("%s comes from another catalog than %s", e.Title, list.Name)
+		}
+		added[i] = e.CatalogTrack
+	}
+	at := len(list.Entries)
+	if t.inOrder() {
+		at = t.slot(y)
+	}
+	before := list.Tracks()
+	return &Edit{Playlist: list.ID, Before: before, After: slices.Insert(slices.Clone(before), at, added...), First: at, Count: len(added)}, nil
+}
+
+func (t *Table) Paste(entries []library.Entry) (*Edit, error) {
+	at := t.cursor + 1
+	if len(t.shown) == 0 {
+		at = 0
+	}
+	return t.Insert(entries, at-t.offset+tableTop)
+}
+
+// ! without splits a playlist into the selected tracks and the rest. at moves back past the removed ones.
+func (t *Table) without(at int) (before, rest, taken []string, slot int) {
+	moving := map[int]bool{}
+	for _, r := range t.selection() {
+		moving[r.number] = true
+	}
+	before, slot = t.Playlist().Tracks(), at
+	for i, track := range before {
+		if !moving[i+1] {
+			rest = append(rest, track)
+			continue
+		}
+		taken = append(taken, track)
+		if i < at {
+			slot--
+		}
+	}
+	return before, rest, taken, slot
+}
+
+func (t *Table) moveTo(at int) (*Edit, error) {
+	if err := t.editable(); err != nil {
+		return nil, err
+	}
+	before, rest, taken, slot := t.without(at)
+	after := slices.Insert(rest, slot, taken...)
+	// ! Swapping two copies of a track saves the same list, but the selection still has to move.
+	if slices.Equal(before, after) && slot == t.selection()[0].number-1 {
+		return nil, nil
+	}
+	return &Edit{Playlist: t.Playlist().ID, Before: before, After: after, First: slot, Count: len(taken)}, nil
+}
+
+func (t *Table) moveBy(delta int) (*Edit, error) {
+	rows := t.selection()
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	if delta < 0 {
+		return t.moveTo(max(0, rows[0].number-2))
+	}
+	return t.moveTo(min(len(t.shown), rows[len(rows)-1].number+1))
+}
+
+func (t *Table) remove() (*Edit, error) {
+	if t.Playlist().ID == "" {
+		return nil, errAllTracks
+	}
+	if len(t.selection()) == 0 {
+		return nil, nil
+	}
+	at := t.selection()[0].number - 1
+	before, rest, _, slot := t.without(at)
+	return &Edit{Playlist: t.Playlist().ID, Before: before, After: rest, First: min(slot, max(0, len(rest)-1))}, nil
 }
 
 func (t *Table) Sort(by Sort) {
@@ -77,11 +287,11 @@ func (t *Table) Sort(by Sort) {
 }
 
 func (t *Table) refresh() {
-	selected := ""
+	var selected tableRow
 	if t.cursor < len(t.shown) {
-		selected = t.shown[t.cursor].ID
+		selected = t.shown[t.cursor]
 	}
-	t.shown = nil
+	t.shown, t.marked = nil, nil
 	if t.list < len(t.lists) {
 		words := strings.Fields(strings.ToLower(t.filter))
 		for i, e := range t.lists[t.list].Entries {
@@ -92,7 +302,10 @@ func (t *Table) refresh() {
 		}
 	}
 	slices.SortStableFunc(t.shown, t.compare)
-	t.cursor = max(0, slices.IndexFunc(t.shown, func(e tableRow) bool { return e.ID == selected }))
+	t.cursor = slices.IndexFunc(t.shown, func(r tableRow) bool { return r.ID == selected.ID && r.number == selected.number })
+	if t.cursor < 0 {
+		t.cursor = max(0, slices.IndexFunc(t.shown, func(r tableRow) bool { return r.ID == selected.ID }))
+	}
 }
 
 func (t *Table) compare(a, b tableRow) int {
@@ -173,13 +386,24 @@ func (t *Table) search(text string) {
 	t.refresh()
 }
 
-func (t *Table) Handle(e Event) (pick Pick, quit bool) {
-	t.Message = ""
+func (t *Table) Handle(e Event) Action {
+	t.Message, t.Notice = "", ""
+	action, err := t.handle(e)
+	if err != nil {
+		t.Message = err.Error()
+	}
+	return action
+}
+
+func (t *Table) handle(e Event) (action Action, err error) {
 	switch e.Kind {
-	case Up:
-		t.move(-1)
-	case Down:
-		t.move(1)
+	case Up, Down:
+		delta := map[Kind]int{Up: -1, Down: 1}[e.Kind]
+		if e.Shift {
+			action.Edit, err = t.moveBy(delta)
+			return action, err
+		}
+		t.move(delta)
 	case WheelUp:
 		t.move(-3)
 	case WheelDown:
@@ -189,21 +413,105 @@ func (t *Table) Handle(e Event) (pick Pick, quit bool) {
 	case Right:
 		t.move(t.rows())
 	case Press:
-		t.scrubbing = ""
-		return t.click(e.X, e.Y), false
+		action.Pick = t.press(e)
 	case Drag:
-		return t.scrub(e.X), false
+		if t.scrubbing != "" {
+			action.Pick = t.scrub(e.X)
+		}
+		t.drag(e)
 	case Release:
-		t.scrubbing = ""
+		return t.release(e)
 	case Rune:
 		return t.key(e.Rune)
 	}
-	return Pick{}, false
+	return action, nil
+}
+
+func (t *Table) letGo() { t.scrubbing, t.pressed, t.over, t.dragging = "", 0, 0, false }
+
+func (t *Table) press(e Event) Pick {
+	t.letGo()
+	switch at := t.offset + e.Y - tableTop; {
+	case e.Y == 0:
+		for i, tab := range t.tabs() {
+			if e.X >= tab.x && e.X < tab.x+tab.width {
+				t.pick(i)
+			}
+		}
+	case e.Y == 1:
+		for _, c := range t.columns() {
+			if c.sort != 0 && e.X >= c.x && e.X < c.x+c.width {
+				t.Sort(c.sort)
+			}
+		}
+	case e.Y < t.Height-1 && at < len(t.shown):
+		row := t.shown[at]
+		if e.Shift {
+			for i := min(t.cursor, at); i <= max(t.cursor, at); i++ {
+				t.mark(t.shown[i].number)
+			}
+			return Pick{}
+		}
+		if !t.marked[row.number] {
+			t.marked = nil
+		}
+		t.cursor = at
+		if c := t.columns()[overviewColumn]; e.X >= c.x && e.X < c.x+c.width {
+			t.scrubbing = row.ID
+			return Pick{Path: row.Path, At: t.overviewTime(row, e.X), Seek: row.ID == t.playingTrack()}
+		}
+		t.pressed = at + 1
+	}
+	return Pick{}
+}
+
+func (t *Table) outside(e Event) bool {
+	return e.X <= 0 || e.X >= t.Width-1 || e.Y <= 0 || e.Y >= t.Height-1
+}
+
+func (t *Table) drag(e Event) {
+	if t.pressed == 0 {
+		return
+	}
+	t.dragging = t.dragging || t.outside(e) || t.offset+e.Y-tableTop != t.pressed-1
+	t.over = 0
+	if t.dragging && !t.outside(e) && t.editable() == nil {
+		t.over = t.landing(e.Y) + 1
+	}
+}
+
+// ! landing is the slot that puts a dragged track on row y, which is after that row when moving down.
+func (t *Table) landing(y int) int {
+	at := t.slot(y)
+	if at >= t.pressed {
+		at = min(at+1, len(t.shown))
+	}
+	return at
+}
+
+func (t *Table) release(e Event) (action Action, err error) {
+	pressed, dragged := t.pressed, t.dragging
+	at := 0
+	if pressed > 0 {
+		at = t.landing(e.Y)
+	}
+	t.letGo()
+	switch {
+	case pressed == 0:
+	case dragged && t.outside(e):
+		action.Handoff = true
+	case dragged:
+		action.Edit, err = t.moveTo(at)
+	case pressed <= len(t.shown):
+		t.marked = nil
+		action.Pick = Pick{Path: t.shown[pressed-1].Path}
+	}
+	return action, err
 }
 
 func (t *Table) scrub(x int) Pick {
 	at := slices.IndexFunc(t.shown, func(e tableRow) bool { return e.ID == t.scrubbing })
-	if t.scrubbing == "" || at < 0 {
+	if at < 0 {
 		return Pick{}
 	}
 	return Pick{At: t.overviewTime(t.shown[at], x), Seek: true}
@@ -214,66 +522,88 @@ func (t *Table) overviewTime(e tableRow, x int) float64 {
 	return float64(max(0, min(x-c.x, c.width-1))) / float64(c.width) * e.Duration
 }
 
-func (t *Table) click(x, y int) Pick {
-	switch at := t.offset + y - tableTop; {
-	case y == 0:
-		for i, tab := range t.tabs() {
-			if x >= tab.x && x < tab.x+tab.width {
-				t.pick(i)
-			}
-		}
-	case y == 1:
-		for _, c := range t.columns() {
-			if c.sort != 0 && x >= c.x && x < c.x+c.width {
-				t.Sort(c.sort)
-			}
-		}
-	case y < t.Height-1 && at < len(t.shown):
-		t.cursor = at
-		e := t.shown[at]
-		if c := t.columns()[overviewColumn]; x >= c.x && x < c.x+c.width {
-			t.scrubbing = e.ID
-			return Pick{Path: e.Path, At: t.overviewTime(e, x), Seek: e.ID == t.playingTrack()}
-		}
-		return Pick{Path: e.Path}
-	}
-	return Pick{}
-}
-
-func (t *Table) key(r rune) (pick Pick, quit bool) {
+func (t *Table) key(r rune) (action Action, err error) {
 	switch {
 	case r == 3:
-		return Pick{}, true
-	case r == keyEnter || r == ' ' && !t.filtering:
-		t.filtering = false
-		if t.cursor < len(t.shown) {
-			return Pick{Path: t.shown[t.cursor].Path}, false
-		}
+		action.Quit = true
 	case r == keyEscape:
-		t.filtering = false
+		t.prompt, t.name, t.marked = noPrompt, "", nil
+		t.letGo()
 		if t.filter != "" {
 			t.filter = ""
 			t.refresh()
 		}
+	case t.prompt == namePrompt:
+		return t.typeName(r), nil
+	case r == keyEnter || r == ' ' && t.prompt == noPrompt:
+		t.prompt = noPrompt
+		if t.cursor < len(t.shown) {
+			action.Pick = Pick{Path: t.shown[t.cursor].Path}
+		}
 	case r == keyTab && len(t.lists) > 0:
 		t.pick((t.list + 1) % len(t.lists))
-	case t.filtering && r == keyBackspace:
+	case t.prompt == findPrompt && r == keyBackspace:
 		if text := []rune(t.filter); len(text) > 0 {
 			t.search(string(text[:len(text)-1]))
 		} else {
-			t.filtering = false
+			t.prompt = noPrompt
 		}
-	case t.filtering && r >= ' ':
+	case t.prompt == findPrompt && r >= ' ':
 		t.search(t.filter + string(r))
-	case r == '/':
-		t.filtering = true
-		t.search("")
-	case r == 'q':
-		return Pick{}, true
 	case strings.ContainsRune("obktad", r):
 		t.Sort(Sort(r))
+	default:
+		return t.command(r)
 	}
-	return Pick{}, false
+	return action, nil
+}
+
+func (t *Table) typeName(r rune) (action Action) {
+	switch text := []rune(t.name); {
+	case r == keyEnter:
+		action.New = strings.TrimSpace(t.name)
+		t.prompt, t.name = noPrompt, ""
+	case r == keyBackspace:
+		t.name = string(text[:max(0, len(text)-1)])
+	case r >= ' ':
+		t.name += string(r)
+	}
+	return action
+}
+
+func (t *Table) command(r rune) (action Action, err error) {
+	switch r {
+	case '/':
+		t.prompt = findPrompt
+		t.search("")
+	case 'n':
+		t.prompt, t.name = namePrompt, ""
+	case 'w':
+		if action.Split = t.Playlist().ID; action.Split == "" {
+			return action, errAllTracks
+		}
+	case 'x':
+		if t.cursor < len(t.shown) {
+			number := t.shown[t.cursor].number
+			if t.marked[number] {
+				delete(t.marked, number)
+			} else {
+				t.mark(number)
+			}
+			t.move(1)
+		}
+	case 'y':
+		action.Copy = len(t.selection()) > 0
+	case 'v':
+		action.Paste = true
+	case 'u':
+		action.Undo = true
+	case keyBackspace:
+		action.Edit, err = t.remove()
+	case 'q':
+		action.Quit = true
+	}
+	return action, err
 }
 
 func (t *Table) playingTrack() string {
@@ -323,6 +653,9 @@ func (t *Table) Render() []string { return t.Frame().Lines() }
 func (t *Table) Frame() Frame {
 	rows := blank(t.Width, t.Height)
 	if t.Height < 4 || t.Width < 60 {
+		if t.Height > 0 {
+			put(rows[0], 0, fit(fmt.Sprintf("Needs 60x4, has %dx%d", t.Width, t.Height), t.Width), gray)
+		}
 		return rows
 	}
 	t.offset = max(0, min(t.offset, t.cursor, len(t.shown)-t.rows()))
@@ -366,19 +699,53 @@ func (t *Table) Frame() Frame {
 		for i, text := range []string{fmt.Sprint(e.number), "", bpm, e.Key, e.Title, e.Artist, clock(e.Duration)} {
 			columns[i].put(row, text, tint)
 		}
-		if t.offset+y == t.cursor {
-			for x := range row {
-				row[x].bg = selection
-			}
+		tint = none
+		switch {
+		case t.over == t.offset+y+1:
+			tint = dropping
+		case t.offset+y == t.cursor && t.over == 0, t.marked[e.number]:
+			tint = selection
+		}
+		for x := range row {
+			row[x].bg = tint
 		}
 	}
-	footer, tint := "↵/space play  sort: b bpm  k key  t title  a artist  d time  o #   / find  ⇥ playlist  q", faint
-	switch {
-	case t.Message != "":
-		footer, tint = t.Message, red
-	case t.filtering || t.filter != "":
-		footer, tint = fmt.Sprintf("/%s   %d found", t.filter, len(t.shown)), white
+	if at := t.over - 1 - t.offset; t.over > len(t.shown) && at < t.rows() {
+		put(rows[tableTop+at], 2, "+ add at the end", green)
+	} else if len(t.shown) == 0 && t.filter == "" && t.Playlist().ID != "" {
+		put(rows[tableTop], 2, "Drag tracks here from another block, or copy with y and paste with v", gray)
 	}
+	footer, tint := t.footer()
 	put(rows[t.Height-1], 0, fit(footer, t.Width), tint)
 	return rows
+}
+
+func (t *Table) footer() (string, color) {
+	tracks := func(n int) string {
+		if n == 1 {
+			return "1 track"
+		}
+		return fmt.Sprintf("%d tracks", n)
+	}
+	switch {
+	case t.Message != "":
+		return t.Message, red
+	case t.prompt == namePrompt:
+		return "New playlist: " + t.name + "▏", white
+	case t.dragging && t.over > 0:
+		return fmt.Sprintf("Move %s here", tracks(len(t.selection()))), white
+	case t.dragging:
+		return fmt.Sprintf("Drop %s on a playlist in another block", tracks(len(t.selection()))), white
+	case t.over > 0:
+		return "Drop to add to " + t.Playlist().Name, white
+	case t.Notice != "":
+		return t.Notice, white
+	case t.prompt == findPrompt || t.filter != "":
+		return fmt.Sprintf("/%s   %d found", t.filter, len(t.shown)), white
+	case len(t.marked) > 0:
+		return tracks(len(t.marked)) + " marked: drag, y copy, esc clear", white
+	case t.Playlist().ID == "":
+		return "↵ play  b k t a d o sort  / find  ⇥ playlist  x mark  y copy  n new playlist  q", faint
+	}
+	return "↵ play  ⇧↑↓ move  x mark  y copy  v paste  ⌫ remove  u undo  w open beside  n new", faint
 }
