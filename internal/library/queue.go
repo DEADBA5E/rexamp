@@ -2,12 +2,10 @@ package library
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"os"
-	"path/filepath"
 
-	"rex-wave/internal/cdb"
+	cdb "github.com/DEADBA5E/CDB"
 )
 
 // ! Queue is the place in a playlist that a track was started from. Number counts from 1.
@@ -21,18 +19,18 @@ type Queue struct {
 // ! Step finds the track after or before current in the playlist as it is saved now, skipping missing files.
 // ! The path is empty at either end.
 func (q Queue) Step(ctx context.Context, current string, direction int) (string, Queue, error) {
-	db, err := sql.Open("sqlite", dsn(q.Library))
+	db, err := cdb.OpenQuick(ctx, q.Library)
 	if err != nil {
 		return "", q, fmt.Errorf("opening library: %w", err)
 	}
 	defer db.Close()
-	files, err := cdb.New(db).PlaylistFiles(ctx, q.Playlist)
+	rows, err := cdb.New(db).ListPlaylistTrackSummaries(ctx, q.Playlist)
 	if err != nil {
 		return "", q, fmt.Errorf("reading playlist: %w", err)
 	}
-	paths := make([]string, len(files))
-	for i, file := range files {
-		paths[i] = filepath.Join(filepath.Dir(q.Library), filepath.FromSlash(deref(file)))
+	paths := make([]string, len(rows))
+	for i, r := range rows {
+		paths[i] = audioPath(q.Library, r.FilePath)
 	}
 	for i := q.after(paths, current, direction); i >= 0 && i < len(paths); i += direction {
 		if info, err := os.Stat(paths[i]); err == nil && !info.IsDir() {

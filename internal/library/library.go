@@ -1,17 +1,17 @@
 package library
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"path/filepath"
+	"slices"
+	"strings"
 
-	_ "modernc.org/sqlite"
+	cdb "github.com/DEADBA5E/CDB"
 
-	"rex-wave/internal/cdb"
 	"rex-wave/internal/wave"
 )
 
@@ -63,20 +63,12 @@ func escapeGlob(path string) string {
 	return string(out)
 }
 
-// ! The library belongs to another program, so its journal mode is left alone. Only playlist edits open it for writing.
-func dsn(path string) string { return dsnMode(path, "ro") }
-
-func dsnMode(path, mode string) string {
-	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=" + mode + "&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"}
-	return u.String()
-}
-
 func Load(ctx context.Context, dbPath, audioPath string) (*Track, error) {
 	rel, err := filepath.Rel(filepath.Dir(dbPath), audioPath)
 	if err != nil {
 		return nil, fmt.Errorf("locating %s in library: %w", audioPath, err)
 	}
-	db, err := sql.Open("sqlite", dsn(dbPath))
+	db, err := cdb.OpenQuick(ctx, dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("opening library: %w", err)
 	}
@@ -84,17 +76,37 @@ func Load(ctx context.Context, dbPath, audioPath string) (*Track, error) {
 	return load(ctx, cdb.New(db), filepath.ToSlash(rel))
 }
 
-func load(ctx context.Context, q *cdb.Queries, path string) (*Track, error) {
-	row, err := q.TrackByPath(ctx, &path)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
+func find(ctx context.Context, q *cdb.Queries, path string) (row cdb.GetTrackSummaryByPathRow, err error) {
+	catalogs, err := q.ListCatalogs(ctx)
+	if err != nil {
+		return row, fmt.Errorf("listing catalogs: %w", err)
 	}
+	for _, c := range catalogs {
+		row, err = q.GetTrackSummaryByPath(ctx, cdb.GetTrackSummaryByPathParams{CatalogUuid: c.Uuid, FilePath: &path})
+		if !errors.Is(err, sql.ErrNoRows) {
+			return row, err
+		}
+	}
+	return row, ErrNotFound
+}
+
+func load(ctx context.Context, q *cdb.Queries, path string) (*Track, error) {
+	row, err := find(ctx, q, path)
 	if err != nil {
 		return nil, fmt.Errorf("finding track: %w", err)
 	}
-	t := &Track{Title: deref(row.Title), Artist: deref(row.Artist), Key: deref(row.Key), BPM: float64(deref(row.Bpm100)) / 100}
+	t := &Track{
+		Title:  cmp.Or(deref(row.Title), strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))),
+		Artist: deref(row.Artist),
+		Key:    cmp.Or(deref(row.AnalysisKey), deref(row.Key)),
+		BPM:    float64(cmp.Or(deref(row.AnalysisBpm100), deref(row.Bpm100))) / 100,
+	}
+	if row.AnalysisUuid == nil {
+		return t, nil
+	}
+	analysis := *row.AnalysisUuid
 
-	w, err := q.ThreeBandWaveform(ctx, row.AnalysisUuid)
+	w, err := q.GetWaveform(ctx, cdb.GetWaveformParams{AnalysisUuid: analysis, Kind: new("PWV7")})
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("reading waveform: %w", err)
 	}
@@ -102,56 +114,49 @@ func load(ctx context.Context, q *cdb.Queries, path string) (*Track, error) {
 		t.Wave = wave.FromPWV7(w.Data, float64(rate))
 	}
 
-	raw, err := q.BeatsJSON(ctx, row.AnalysisUuid)
+	grid, err := q.GetBeatGrid(ctx, analysis)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("reading beats: %w", err)
 	}
-	if t.Beats, err = parseBeats(raw); err != nil {
-		return nil, err
+	if err == nil {
+		beats, err := cdb.DecodeBeats(grid.BeatsJson)
+		if err != nil {
+			return nil, fmt.Errorf("reading beats: %w", err)
+		}
+		for _, b := range beats {
+			t.Beats = append(t.Beats, Beat{Bar: int(b[0]), Time: float64(b[2]) / 1000})
+		}
 	}
 
-	cues, err := q.HotCues(ctx, row.AnalysisUuid)
+	cues, err := q.ListAnalysisCues(ctx, analysis)
 	if err != nil {
 		return nil, fmt.Errorf("reading cues: %w", err)
 	}
 	for _, c := range cues {
-		t.Cues = append(t.Cues, Cue{Number: int(deref(c.HotCue)), Time: float64(deref(c.TimeMs)) / 1000})
+		if c.HotCue != nil && c.TimeMs != nil {
+			t.Cues = append(t.Cues, Cue{Number: int(*c.HotCue), Time: float64(*c.TimeMs) / 1000})
+		}
 	}
+	slices.SortStableFunc(t.Cues, func(a, b Cue) int { return cmp.Compare(a.Time, b.Time) })
 
-	phrases, err := q.Phrases(ctx, row.AnalysisUuid)
+	phrases, err := q.ListAnalysisPhrases(ctx, analysis)
 	if err != nil {
 		return nil, fmt.Errorf("reading phrases: %w", err)
 	}
+	phrases = slices.DeleteFunc(phrases, func(p cdb.Phrase) bool { return p.BeatGrid == nil || p.Kind == nil })
+	slices.SortStableFunc(phrases, func(a, b cdb.Phrase) int { return cmp.Compare(*a.BeatGrid, *b.BeatGrid) })
 	for i, p := range phrases {
 		end := deref(row.PhraseEndBeat)
 		if i+1 < len(phrases) {
-			end = deref(phrases[i+1].Beat)
+			end = *phrases[i+1].BeatGrid
 		}
-		from, okFrom := beatTime(t.Beats, deref(p.Beat))
+		from, okFrom := beatTime(t.Beats, *p.BeatGrid)
 		to, okTo := beatTime(t.Beats, end)
 		if okFrom && okTo && to > from {
-			t.Phrases = append(t.Phrases, Phrase{Kind: deref(p.Kind), Start: from, End: to})
+			t.Phrases = append(t.Phrases, Phrase{Kind: *p.Kind, Start: from, End: to})
 		}
 	}
 	return t, nil
-}
-
-func parseBeats(raw string) ([]Beat, error) {
-	if raw == "" {
-		return nil, nil
-	}
-	var rows [][]float64
-	if err := json.Unmarshal([]byte(raw), &rows); err != nil {
-		return nil, fmt.Errorf("parsing beats: %w", err)
-	}
-	beats := make([]Beat, 0, len(rows))
-	for _, r := range rows {
-		if len(r) < 3 {
-			return nil, fmt.Errorf("parsing beats: entry has %d fields, want at least 3", len(r))
-		}
-		beats = append(beats, Beat{Bar: int(r[0]), Time: r[2] / 1000})
-	}
-	return beats, nil
 }
 
 func beatTime(beats []Beat, number int64) (float64, bool) {

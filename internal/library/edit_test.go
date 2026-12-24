@@ -5,6 +5,8 @@ import (
 	"errors"
 	"slices"
 	"testing"
+
+	cdb "github.com/DEADBA5E/CDB"
 )
 
 const secondTrack = `
@@ -73,6 +75,11 @@ func TestSetPlaylist(t *testing.T) {
 			if got := playlistTracks(t, path, id); !slices.Equal(got, tt.want) {
 				t.Errorf("tracks = %v, want %v", got, tt.want)
 			}
+			db, err := cdb.OpenReadOnly(t.Context(), path)
+			if err != nil {
+				t.Fatalf("CDB rejects the library: %v", err)
+			}
+			db.Close()
 		})
 	}
 	if err := SetPlaylist(t.Context(), newEditable(t), "gone", nil, nil); !errors.Is(err, ErrChanged) {

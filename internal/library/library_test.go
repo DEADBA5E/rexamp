@@ -1,12 +1,11 @@
 package library
 
 import (
-	"database/sql"
 	"errors"
-	"os"
 	"path/filepath"
-	"strings"
 	"testing"
+
+	cdb "github.com/DEADBA5E/CDB"
 
 	"rex-wave/internal/wave"
 )
@@ -25,17 +24,12 @@ INSERT INTO phrases (analysis_uuid, phrase_index, beat, kind) VALUES ('a', 0, 1,
 func newLibrary(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "test.cdb")
-	schema, err := os.ReadFile("../../schema/00001_schema.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	up, _, _ := strings.Cut(string(schema), "-- +goose Down")
-	db, err := sql.Open("sqlite", path)
+	db, err := cdb.Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.ExecContext(t.Context(), up+seed); err != nil {
+	if _, err := db.ExecContext(t.Context(), seed); err != nil {
 		t.Fatal(err)
 	}
 	return path

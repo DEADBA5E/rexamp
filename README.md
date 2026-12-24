@@ -53,6 +53,8 @@ Drag tracks from one library block to another to add them. Between blocks side b
 | Backspace | Remove from the playlist |
 | u | Undo changes made in this block |
 
+When a track ends, the player goes on to the next one, in the playlist's saved order even if the block is sorted by something else. Reordering while it plays counts. It stops after the last track, and skips missing files. Tracks started from All follow their folder instead.
+
 Changes are saved to the `.cdb` library straight away. `.m3u` files are not changed.
 
 The player's methods are `open`, `seek`, `toggle` and `status`.
@@ -68,8 +70,8 @@ Needs `ffmpeg` on the PATH. If a `*.cdb` library sits above the file and lists i
 | Scroll, Up / Down, + / - | Zoom |
 | 0-9 | Jump to 0-90% |
 | [ / ] | Previous / next cue |
-| n / p | Next / previous file in the folder |
+| n / p | Next / previous track of the playlist it was started from, or file in the folder |
 | Space | Pause or play |
 | q | Quit |
 
-`schema/` is a copy of the CDB migrations, used by sqlc and the tests.
+Libraries are read and checked by the [CDB](https://github.com/DEADBA5E/CDB) module. A library from an older CDB version is refused with a message.
