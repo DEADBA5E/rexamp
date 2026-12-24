@@ -1,0 +1,63 @@
+package library
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"fmt"
+	"path/filepath"
+
+	"rex-wave/internal/cdb"
+)
+
+type Entry struct {
+	ID, Path, Title, Artist, Key string
+	BPM, Duration                float64
+}
+
+type Playlist struct {
+	Name    string
+	Entries []Entry
+}
+
+// ! The first playlist is every track once, even when several playlists hold a copy.
+func List(ctx context.Context, dbPath string) ([]Playlist, error) {
+	db, err := sql.Open("sqlite", dsn(dbPath))
+	if err != nil {
+		return nil, fmt.Errorf("opening library: %w", err)
+	}
+	defer db.Close()
+	rows, err := cdb.New(db).LibraryTracks(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing library: %w", err)
+	}
+	lists := []Playlist{{Name: "All"}}
+	seen := map[string]bool{}
+	current := ""
+	for _, r := range rows {
+		path := filepath.FromSlash(deref(r.FilePath))
+		e := Entry{
+			ID:       r.TrackUuid,
+			Path:     filepath.Join(filepath.Dir(dbPath), path),
+			Title:    cmp.Or(deref(r.Title), filepath.Base(path)),
+			Artist:   deref(r.Artist),
+			Key:      cmp.Or(deref(r.AnalysisKey), deref(r.Key)),
+			BPM:      float64(cmp.Or(deref(r.AnalysisBpm100), deref(r.Bpm100))) / 100,
+			Duration: float64(deref(r.Duration)),
+		}
+		if !seen[e.ID] {
+			seen[e.ID] = true
+			lists[0].Entries = append(lists[0].Entries, e)
+		}
+		if r.PlaylistUuid == nil {
+			continue
+		}
+		if *r.PlaylistUuid != current {
+			current = *r.PlaylistUuid
+			lists = append(lists, Playlist{Name: deref(r.Playlist)})
+		}
+		last := &lists[len(lists)-1]
+		last.Entries = append(last.Entries, e)
+	}
+	return lists, nil
+}

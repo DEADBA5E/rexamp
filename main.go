@@ -1,0 +1,41 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+)
+
+func main() {
+	volume := flag.Float64("volume", 1, "playback volume from 0 to 1")
+	dbPath := flag.String("db", "", "CDB library (default: the nearest *.cdb above the file)")
+	flag.Usage = func() {
+		fmt.Fprintln(flag.CommandLine.Output(), "usage: wave [-volume 0.5] [-db library.cdb] FILE\n       wave browse [FOLDER]\n       wave serve  (run by the Rex block)")
+		flag.PrintDefaults()
+	}
+	flag.Parse()
+	mode := flag.Arg(0)
+	if flag.NArg() < 1 || mode == "browse" && flag.NArg() > 2 || mode != "browse" && flag.NArg() > 1 {
+		flag.Usage()
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	var err error
+	switch mode {
+	case "browse":
+		err = browse(ctx, flag.Arg(1))
+	case "serve":
+		stop()
+		err = serve(context.Background(), os.Stdin, os.Stdout, *dbPath, *volume)
+	default:
+		err = play(ctx, mode, *dbPath, *volume)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "wave:", err)
+		os.Exit(1)
+	}
+}

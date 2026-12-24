@@ -1,0 +1,51 @@
+package library
+
+import (
+	"database/sql"
+	"path/filepath"
+	"testing"
+)
+
+func TestList(t *testing.T) {
+	tests := []struct {
+		name, extra string
+		playlists   []string
+		sizes       []int
+	}{
+		{"no playlists", "", []string{"All"}, []int{1}},
+		{"track in two playlists", `
+INSERT INTO catalog_tracks (uuid, catalog_uuid, track_uuid, provider, file_path) VALUES ('ct2', 'c', 't', 'file', 'B/copy.flac');
+INSERT INTO catalog_playlists (uuid, catalog_uuid, kind, name, position) VALUES ('p1', 'c', 'playlist', 'One', 0), ('p2', 'c', 'playlist', 'Two', 1);
+INSERT INTO catalog_playlist_tracks (catalog_uuid, playlist_uuid, catalog_track_uuid, position) VALUES ('c', 'p1', 'ct', 0), ('c', 'p2', 'ct2', 0);`,
+			[]string{"All", "One", "Two"}, []int{1, 1, 1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := newLibrary(t)
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if _, err := db.ExecContext(t.Context(), tt.extra); err != nil {
+				t.Fatal(err)
+			}
+			lists, err := List(t.Context(), path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(lists) != len(tt.playlists) {
+				t.Fatalf("got %d playlists, want %d", len(lists), len(tt.playlists))
+			}
+			for i, l := range lists {
+				if l.Name != tt.playlists[i] || len(l.Entries) != tt.sizes[i] {
+					t.Errorf("playlist %d = %q with %d tracks", i, l.Name, len(l.Entries))
+				}
+			}
+			want := Entry{ID: "t", Path: filepath.Join(filepath.Dir(path), "Set", "01. Ø [x].flac"), Title: "Title", Artist: "Artist", Key: "8A", BPM: 120.5}
+			if got := lists[0].Entries[0]; got != want {
+				t.Errorf("entry = %+v, want %+v", got, want)
+			}
+		})
+	}
+}

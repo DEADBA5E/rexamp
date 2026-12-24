@@ -1,0 +1,289 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"rex-wave/internal/audio"
+	"rex-wave/internal/control"
+	"rex-wave/internal/library"
+	"rex-wave/internal/ui"
+	"rex-wave/internal/wave"
+)
+
+func loadTrack(ctx context.Context, path, dbPath string) (*library.Track, error) {
+	name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	if dbPath == "" {
+		dbPath = library.Find(path)
+	}
+	if dbPath == "" {
+		return &library.Track{Title: name}, nil
+	}
+	dbPath, err := filepath.Abs(dbPath)
+	if err != nil {
+		return nil, fmt.Errorf("resolving library path: %w", err)
+	}
+	track, err := library.Load(ctx, dbPath, path)
+	if errors.Is(err, library.ErrNotFound) {
+		return &library.Track{Title: name}, nil
+	}
+	return track, err
+}
+
+type decoded struct {
+	path   string
+	player *audio.Player
+	wave   *wave.Wave
+	err    error
+}
+
+type session struct {
+	dbPath  string
+	output  func() (*audio.Output, error)
+	ready   chan decoded
+	model   *ui.Model
+	path    string
+	player  *audio.Player
+	stop    context.CancelFunc
+	playing atomic.Value
+	resume  resume
+}
+
+type resume struct {
+	at     float64
+	paused bool
+}
+
+func (s *session) decode(ctx context.Context, path string, needWave bool) decoded {
+	d := decoded{path: path}
+	pcm, err := audio.Decode(ctx, path)
+	if err != nil {
+		d.err = err
+		return d
+	}
+	if needWave {
+		d.wave = wave.FromPCM(pcm, audio.SampleRate)
+	}
+	out, err := s.output()
+	if err != nil {
+		d.err = err
+		return d
+	}
+	d.player = out.Player(pcm)
+	return d
+}
+
+func (s *session) open(ctx context.Context, path string) error {
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("opening audio: %w", err)
+	}
+	track, err := loadTrack(ctx, path, s.dbPath)
+	if err != nil {
+		return err
+	}
+	if s.stop != nil {
+		s.stop()
+	}
+	if s.player != nil {
+		s.player.Pause()
+		s.player = nil
+	}
+	s.path = path
+	s.playing.Store(path)
+	s.model = &ui.Model{Track: track, Width: s.model.Width, Height: s.model.Height}
+	ctx, s.stop = context.WithCancel(ctx)
+	go func() {
+		d := s.decode(ctx, path, track.Wave == nil)
+		select {
+		case s.ready <- d:
+		case <-ctx.Done():
+		}
+	}()
+	return nil
+}
+
+func (s *session) start(d decoded) error {
+	if d.path != s.path {
+		return nil
+	}
+	if d.err != nil {
+		return d.err
+	}
+	if d.wave != nil {
+		s.model.Track.Wave = d.wave
+	}
+	s.player = d.player
+	s.model.Transport = d.player
+	go debug.FreeOSMemory()
+	from := s.resume
+	s.resume = resume{}
+	if from.at > 0 {
+		if err := d.player.Seek(min(from.at, d.player.Duration())); err != nil {
+			return err
+		}
+	}
+	if from.paused {
+		return nil
+	}
+	return d.player.Toggle()
+}
+
+func (s *session) handle(ctx context.Context, e ui.Event) (quit bool, err error) {
+	if e.Kind != ui.Rune || e.Rune != 'n' && e.Rune != 'p' {
+		return s.model.Handle(e)
+	}
+	direction := 1
+	if e.Rune == 'p' {
+		direction = -1
+	}
+	next, err := ui.Sibling(s.path, direction)
+	if err != nil || next == s.path {
+		return false, err
+	}
+	return false, s.open(ctx, next)
+}
+
+func openOutput(volume float64) func() (*audio.Output, error) {
+	return sync.OnceValues(func() (*audio.Output, error) { return audio.NewOutput(volume) })
+}
+
+func newSession(dbPath string, output func() (*audio.Output, error)) *session {
+	s := &session{
+		dbPath: dbPath,
+		output: output,
+		ready:  make(chan decoded),
+		model:  &ui.Model{Track: &library.Track{Title: "Choose a file to play"}},
+	}
+	s.playing.Store("")
+	return s
+}
+
+func (s *session) listen(ctx context.Context) (<-chan string, error) {
+	requests := make(chan string)
+	socket, err := control.SocketPath()
+	if err != nil {
+		return nil, err
+	}
+	return requests, control.Listen(ctx, socket, func(path string) string {
+		if path == "" {
+			return s.playing.Load().(string)
+		}
+		select {
+		case requests <- path:
+			return path
+		case <-ctx.Done():
+			return ""
+		}
+	})
+}
+
+type front interface {
+	Events() <-chan ui.Event
+	Sizes() <-chan size
+	Commands() <-chan command
+	Show(s *session) error
+}
+
+type size struct{ width, height int }
+
+type command struct {
+	Open   string
+	From   resume
+	Seek   *float64
+	Toggle bool
+}
+
+func (s *session) clearMessage() {
+	if s.player != nil {
+		s.model.Message = ""
+	}
+}
+
+func (s *session) apply(ctx context.Context, c command) error {
+	switch {
+	case c.Open != "":
+		s.resume = c.From
+		return s.open(ctx, c.Open)
+	case s.player == nil && c.Seek != nil:
+		s.resume.at = *c.Seek
+	case s.player == nil && c.Toggle:
+		s.resume.paused = !s.resume.paused
+	case c.Seek != nil:
+		return s.player.Seek(min(*c.Seek, s.player.Duration()))
+	case c.Toggle:
+		return s.player.Toggle()
+	}
+	return nil
+}
+
+func (s *session) run(ctx context.Context, f front, requests <-chan string, interval time.Duration) error {
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for {
+		if err := f.Show(s); err != nil {
+			return err
+		}
+		var failed error
+		select {
+		case <-ctx.Done():
+			return nil
+		case z := <-f.Sizes():
+			s.model.Width, s.model.Height = z.width, z.height
+		case d := <-s.ready:
+			failed = s.start(d)
+		case path := <-requests:
+			failed = s.open(ctx, path)
+		case c := <-f.Commands():
+			s.clearMessage()
+			failed = s.apply(ctx, c)
+		case e, ok := <-f.Events():
+			if !ok {
+				return nil
+			}
+			s.clearMessage()
+			quit, err := s.handle(ctx, e)
+			if quit {
+				return nil
+			}
+			failed = err
+		case <-tick.C:
+			if s.player != nil {
+				failed = s.player.Err()
+			}
+		}
+		if failed != nil {
+			s.model.Message = failed.Error()
+		}
+	}
+}
+
+func play(ctx context.Context, path, dbPath string, volume float64) error {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("resolving path: %w", err)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s := newSession(dbPath, openOutput(volume))
+	if err := s.open(ctx, path); err != nil {
+		return err
+	}
+	requests, remoteErr := s.listen(ctx)
+	scr, err := openScreen()
+	if err != nil {
+		return err
+	}
+	defer scr.close()
+	if remoteErr != nil {
+		s.model.Message = remoteErr.Error()
+	}
+	return s.run(ctx, scr, requests, time.Second/30)
+}
