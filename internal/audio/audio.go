@@ -96,6 +96,11 @@ func (p *Player) Duration() float64 { return float64(p.size) / byteRate }
 
 func (p *Player) Playing() bool { return p.player.IsPlaying() }
 
+// ! Ended is true once a track has played out, and not when it was paused near its end.
+func (p *Player) Ended() bool {
+	return !p.Playing() && p.src.pos.Load() >= p.size && p.player.BufferedSize() == 0
+}
+
 func (p *Player) Seek(seconds float64) error {
 	frame := int64(max(0, seconds) * SampleRate)
 	if _, err := p.player.Seek(min(frame*frameBytes, p.size), io.SeekStart); err != nil {

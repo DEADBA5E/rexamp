@@ -5,6 +5,8 @@ import (
 	"errors"
 	"slices"
 	"testing"
+
+	cdb "github.com/DEADBA5E/CDB"
 )
 
 const secondTrack = `
@@ -14,15 +16,20 @@ INSERT INTO catalog_tracks (uuid, catalog_uuid, track_uuid, provider, file_path)
 func newEditable(t *testing.T) string {
 	t.Helper()
 	path := newLibrary(t)
+	exec(t, path, secondTrack)
+	return path
+}
+
+func exec(t *testing.T, path, query string) {
+	t.Helper()
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.ExecContext(t.Context(), secondTrack); err != nil {
+	if _, err := db.ExecContext(t.Context(), query); err != nil {
 		t.Fatal(err)
 	}
-	return path
 }
 
 func playlistTracks(t *testing.T, path, id string) []string {
@@ -68,6 +75,11 @@ func TestSetPlaylist(t *testing.T) {
 			if got := playlistTracks(t, path, id); !slices.Equal(got, tt.want) {
 				t.Errorf("tracks = %v, want %v", got, tt.want)
 			}
+			db, err := cdb.OpenReadOnly(t.Context(), path)
+			if err != nil {
+				t.Fatalf("CDB rejects the library: %v", err)
+			}
+			db.Close()
 		})
 	}
 	if err := SetPlaylist(t.Context(), newEditable(t), "gone", nil, nil); !errors.Is(err, ErrChanged) {

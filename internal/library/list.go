@@ -3,11 +3,12 @@ package library
 import (
 	"cmp"
 	"context"
-	"database/sql"
 	"fmt"
 	"path/filepath"
+	"slices"
 
-	"rex-wave/internal/cdb"
+	cdb "github.com/DEADBA5E/CDB"
+
 	"rex-wave/internal/wave"
 )
 
@@ -34,19 +35,27 @@ func (p Playlist) Tracks() []string {
 
 // ! The first playlist is every track once, even when several playlists hold a copy.
 func List(ctx context.Context, dbPath string) ([]Playlist, error) {
-	db, err := sql.Open("sqlite", dsn(dbPath))
+	db, err := cdb.OpenQuick(ctx, dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("opening library: %w", err)
 	}
 	defer db.Close()
 	q := cdb.New(db)
-	playlists, err := q.Playlists(ctx)
+	playlists, err := playlists(ctx, q)
 	if err != nil {
-		return nil, fmt.Errorf("listing playlists: %w", err)
+		return nil, err
 	}
-	rows, err := q.LibraryTracks(ctx)
+	rows, err := q.ListTrackSummaries(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("listing library: %w", err)
+	}
+	waves, err := q.ListSelectedWaveforms(ctx, new("PWV6"))
+	if err != nil {
+		return nil, fmt.Errorf("listing waveforms: %w", err)
+	}
+	overviews := map[string][]byte{}
+	for _, w := range waves {
+		overviews[w.AnalysisUuid] = w.Data
 	}
 	lists := []Playlist{{Name: "All"}}
 	index := map[string]int{}
@@ -56,19 +65,22 @@ func List(ctx context.Context, dbPath string) ([]Playlist, error) {
 	}
 	seen := map[string]bool{}
 	for _, r := range rows {
-		path := filepath.FromSlash(deref(r.FilePath))
+		if r.FilePath == nil {
+			continue
+		}
+		path := audioPath(dbPath, r.FilePath)
 		e := Entry{
 			ID:           r.TrackUuid,
 			CatalogTrack: r.CatalogTrackUuid,
 			Catalog:      r.CatalogUuid,
-			Path:         filepath.Join(filepath.Dir(dbPath), path),
+			Path:         path,
 			Title:        cmp.Or(deref(r.Title), filepath.Base(path)),
 			Artist:       deref(r.Artist),
 			Key:          cmp.Or(deref(r.AnalysisKey), deref(r.Key)),
 			BPM:          float64(cmp.Or(deref(r.AnalysisBpm100), deref(r.Bpm100))) / 100,
 			Duration:     float64(deref(r.Duration)),
 		}
-		e.Overview = wave.FromPWV6(r.Overview, e.Duration)
+		e.Overview = wave.FromPWV6(overviews[deref(r.AnalysisUuid)], e.Duration)
 		if !seen[e.ID] {
 			seen[e.ID] = true
 			lists[0].Entries = append(lists[0].Entries, e)
@@ -78,4 +90,20 @@ func List(ctx context.Context, dbPath string) ([]Playlist, error) {
 		}
 	}
 	return lists, nil
+}
+
+func playlists(ctx context.Context, q *cdb.Queries) ([]cdb.CatalogPlaylist, error) {
+	all, err := q.ListCatalogPlaylists(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing playlists: %w", err)
+	}
+	all = slices.DeleteFunc(all, func(p cdb.CatalogPlaylist) bool { return p.Kind != "playlist" })
+	slices.SortFunc(all, func(a, b cdb.CatalogPlaylist) int {
+		return cmp.Or(cmp.Compare(a.Position, b.Position), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Uuid, b.Uuid))
+	})
+	return all, nil
+}
+
+func audioPath(dbPath string, file *string) string {
+	return filepath.Join(filepath.Dir(dbPath), filepath.FromSlash(deref(file)))
 }

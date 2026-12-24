@@ -20,6 +20,7 @@ type Model struct {
 	Track         *library.Track
 	Transport     Transport
 	Message       string
+	Playlist      string
 	Width, Height int
 	zoom          int
 	dragging      bool

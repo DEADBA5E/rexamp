@@ -79,6 +79,7 @@ local function receive(line)
         block.state.library, block.state.playlist = status.path, status.playlist
       else
         block.state.path, block.state.position, block.state.playing = status.path, status.position, status.playing
+        block.state.queue = status.queue
       end
     end
     block.state.title = status.title
@@ -144,7 +145,7 @@ local function revive()
       send(block, block.cache.library and { library = block.state.library or "", playlist = block.state.playlist } or {})
       if block.cache.width then send(block, { size = { block.cache.width, block.cache.height } }) end
       if block.state.path then
-        send(block, { open = block.state.path, at = block.state.position or 0, paused = not block.state.playing })
+        send(block, { open = block.state.path, queue = block.state.queue, at = block.state.position or 0, paused = not block.state.playing })
       end
     end
   end
@@ -181,7 +182,7 @@ local player = rex.block_type({
     blocks[self.id] = self
     self.cache.rows = {}
     if self.state.path then
-      send(self, { open = self.state.path, at = self.state.position or 0, paused = true })
+      send(self, { open = self.state.path, queue = self.state.queue, at = self.state.position or 0, paused = true })
     elseif self.options.path then
       send(self, { open = self.options.path })
     else
@@ -311,6 +312,7 @@ player.methods.status = {
       title = self.state.title or "",
       position = self.state.position or 0,
       playing = self.state.playing or false,
+      playlist = self.state.queue and self.state.queue.name or "",
     }
   end,
 }

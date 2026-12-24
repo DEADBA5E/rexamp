@@ -22,29 +22,31 @@ import (
 )
 
 type hostMessage struct {
-	Block    string   `json:"block"`
-	Close    bool     `json:"close"`
-	Library  *string  `json:"library"`
-	Playlist string   `json:"playlist"`
-	At       float64  `json:"at"`
-	Paused   bool     `json:"paused"`
-	Key      string   `json:"key"`
-	Shift    bool     `json:"shift"`
-	Mouse    string   `json:"mouse"`
-	X        int      `json:"x"`
-	Y        int      `json:"y"`
-	Size     []int    `json:"size"`
-	Open     string   `json:"open"`
-	Seek     *float64 `json:"seek"`
-	Toggle   bool     `json:"toggle"`
+	Block    string        `json:"block"`
+	Close    bool          `json:"close"`
+	Library  *string       `json:"library"`
+	Playlist string        `json:"playlist"`
+	At       float64       `json:"at"`
+	Paused   bool          `json:"paused"`
+	Key      string        `json:"key"`
+	Shift    bool          `json:"shift"`
+	Mouse    string        `json:"mouse"`
+	X        int           `json:"x"`
+	Y        int           `json:"y"`
+	Size     []int         `json:"size"`
+	Open     string        `json:"open"`
+	Queue    library.Queue `json:"queue"`
+	Seek     *float64      `json:"seek"`
+	Toggle   bool          `json:"toggle"`
 }
 
 type status struct {
-	Playlist string  `json:"playlist"`
-	Path     string  `json:"path"`
-	Title    string  `json:"title"`
-	Position float64 `json:"position"`
-	Playing  bool    `json:"playing"`
+	Playlist string        `json:"playlist"`
+	Path     string        `json:"path"`
+	Title    string        `json:"title"`
+	Position float64       `json:"position"`
+	Playing  bool          `json:"playing"`
+	Queue    library.Queue `json:"queue"`
 }
 
 type blockMessage struct {
@@ -103,7 +105,7 @@ func (b *block) receive(m hostMessage) {
 		deliver(b.done, b.sizes, size{m.Size[0], m.Size[1]})
 	}
 	if m.Open != "" || m.Seek != nil || m.Toggle {
-		deliver(b.done, b.commands, command{Open: m.Open, From: resume{at: m.At, paused: m.Paused}, Seek: m.Seek, Toggle: m.Toggle})
+		deliver(b.done, b.commands, command{Open: m.Open, Queue: m.Queue, From: resume{at: m.At, paused: m.Paused}, Seek: m.Seek, Toggle: m.Toggle})
 	}
 	if kind, ok := mouseKinds[m.Mouse]; ok {
 		deliver(b.done, b.events, ui.Event{Kind: kind, Shift: m.Shift, X: m.X, Y: m.Y})
@@ -116,7 +118,7 @@ func (b *block) receive(m hostMessage) {
 }
 
 func (b *block) Show(s *session) error {
-	now := status{Path: s.path, Title: s.model.Track.Title}
+	now := status{Path: s.path, Title: s.model.Track.Title, Queue: s.queue}
 	if s.player != nil {
 		now.Position, now.Playing = math.Floor(s.player.Position()), s.player.Playing()
 	} else {

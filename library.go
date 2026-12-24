@@ -134,6 +134,9 @@ func (b *browser) play(pick ui.Pick) error {
 		return errNoPlayer
 	}
 	c := command{Open: pick.Path, From: resume{at: pick.At}}
+	if pick.From.Playlist != "" {
+		c.Queue = library.Queue{Library: b.path, Playlist: pick.From.Playlist, Name: pick.From.Name, Number: pick.From.Number}
+	}
 	if pick.Seek {
 		c = command{Seek: &pick.At}
 	}
