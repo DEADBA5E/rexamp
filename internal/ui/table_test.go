@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"rex-wave/internal/library"
+	"rex-wave/internal/wave"
 )
 
 func newTable() *Table {
@@ -40,10 +41,13 @@ func TestTable(t *testing.T) {
 		{"artist", keys("a"), "dcba", ""},
 		{"time", keys("d"), "cbad", ""},
 		{"library order", keys("o"), "abcd", ""},
-		{"click bpm header", press(6, 1), "dabc", ""},
-		{"click row plays", press(20, 3), "bdac", "/d"},
+		{"click bpm header", press(30, 1), "dabc", ""},
+		{"click row plays", press(60, 3), "bdac", "/d"},
 		{"click footer does nothing", press(20, 9), "bdac", ""},
 		{"tab picks playlist", keys("\to"), "da", ""},
+		{"click number header", press(6, 1), "abcd", ""},
+		{"click overview header does nothing", press(12, 1), "bdac", ""},
+		{"library order reversed", keys("oo"), "dcba", ""},
 		{"click playlist", press(10, 0), "da", ""},
 		{"find", keys("/a 128"), "da", ""},
 		{"find then play", keys("/beta\r"), "b", "/b"},
@@ -58,17 +62,47 @@ func TestTable(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			table := newTable()
-			open := ""
+			var pick Pick
 			for _, e := range tt.events {
 				table.Frame()
-				open, _ = table.Handle(e)
+				pick, _ = table.Handle(e)
 			}
 			order := ""
 			for _, e := range table.shown {
 				order += e.ID
 			}
-			if order != tt.order || open != tt.open {
-				t.Errorf("order %q open %q, want %q %q", order, open, tt.order, tt.open)
+			if order != tt.order || pick.Path != tt.open {
+				t.Errorf("order %q open %q, want %q %q", order, pick.Path, tt.order, tt.open)
+			}
+		})
+	}
+}
+
+func TestTableOverview(t *testing.T) {
+	tests := []struct {
+		name    string
+		playing string
+		events  []Event
+		want    Pick
+	}{
+		{"other track opens there", "/b", []Event{{Kind: Press, X: 16, Y: 3}}, Pick{Path: "/d", At: 200}},
+		{"playing track seeks", "/d", []Event{{Kind: Press, X: 12, Y: 3}}, Pick{Path: "/d", At: 100, Seek: true}},
+		{"drag scrubs", "/d", []Event{{Kind: Press, X: 8, Y: 3}, {Kind: Drag, X: 20, Y: 7}}, Pick{At: 300, Seek: true}},
+		{"drag past the end stays in the track", "/d", []Event{{Kind: Press, X: 8, Y: 3}, {Kind: Drag, X: 70, Y: 3}}, Pick{At: 375, Seek: true}},
+		{"drag from a title does nothing", "/d", []Event{{Kind: Press, X: 60, Y: 3}, {Kind: Drag, X: 12, Y: 3}}, Pick{}},
+		{"move after release does nothing", "/d", []Event{{Kind: Press, X: 8, Y: 3}, {Kind: Release}, {Kind: Drag, X: 12, Y: 3}}, Pick{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			table := newTable()
+			table.Playing = tt.playing
+			var got Pick
+			for _, e := range tt.events {
+				table.Frame()
+				got, _ = table.Handle(e)
+			}
+			if got != tt.want {
+				t.Errorf("pick = %+v, want %+v", got, tt.want)
 			}
 		})
 	}
@@ -76,8 +110,10 @@ func TestTable(t *testing.T) {
 
 func TestTableFrame(t *testing.T) {
 	table := newTable()
-	table.Playing = "/d"
-	for _, size := range [][2]int{{0, 0}, {40, 4}, {80, 10}, {200, 3}} {
+	table.Playing, table.Position = "/d", 200
+	table.lists[0].Entries[3].Overview = wave.FromPWV6([]byte{90, 10, 5, 20, 80, 5, 90, 10, 5}, 400)
+	table.refresh()
+	for _, size := range [][2]int{{0, 0}, {59, 9}, {60, 4}, {80, 10}, {200, 3}} {
 		table.Width, table.Height = size[0], size[1]
 		if got := len(table.Frame()); got != size[1] {
 			t.Errorf("%v: %d rows", size, got)
@@ -85,7 +121,7 @@ func TestTableFrame(t *testing.T) {
 	}
 	table.Width, table.Height = 80, 10
 	text := strings.Join(table.Render(), "\n")
-	for _, want := range []string{"BPM ▲", "128.00", "▶", "All 4", "Set 2", "5:00"} {
+	for _, want := range []string{"BPM ▲", "128.00", "▶", "All 4", "Set 2", "5:00", "┃", "#"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("frame lacks %q", want)
 		}

@@ -24,10 +24,25 @@ const (
 	keyTab    = 9
 	keyEscape = 27
 	tableTop  = 2
+
+	overviewColumn = 1
 )
+
+// ! Pick is what the player should do: open Path at a time, or move the track it has open.
+type Pick struct {
+	Path string
+	At   float64
+	Seek bool
+}
+
+type tableRow struct {
+	library.Entry
+	number int
+}
 
 type Table struct {
 	Playing, Message string
+	Position         float64
 	Width, Height    int
 	lists            []library.Playlist
 	list             int
@@ -35,7 +50,8 @@ type Table struct {
 	descending       bool
 	filter           string
 	filtering        bool
-	shown            []library.Entry
+	shown            []tableRow
+	scrubbing        string
 	cursor, offset   int
 	playingPath      string
 	playingID        string
@@ -68,23 +84,19 @@ func (t *Table) refresh() {
 	t.shown = nil
 	if t.list < len(t.lists) {
 		words := strings.Fields(strings.ToLower(t.filter))
-		for _, e := range t.lists[t.list].Entries {
+		for i, e := range t.lists[t.list].Entries {
 			text := strings.ToLower(fmt.Sprintf("%s %s %s %.2f", e.Title, e.Artist, e.Key, e.BPM))
 			if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(text, w) }) {
-				t.shown = append(t.shown, e)
+				t.shown = append(t.shown, tableRow{e, i + 1})
 			}
 		}
 	}
-	if t.sort != ByOrder {
-		slices.SortStableFunc(t.shown, t.compare)
-	} else if t.descending {
-		slices.Reverse(t.shown)
-	}
-	t.cursor = max(0, slices.IndexFunc(t.shown, func(e library.Entry) bool { return e.ID == selected }))
+	slices.SortStableFunc(t.shown, t.compare)
+	t.cursor = max(0, slices.IndexFunc(t.shown, func(e tableRow) bool { return e.ID == selected }))
 }
 
-func (t *Table) compare(a, b library.Entry) int {
-	missing := func(e library.Entry) int {
+func (t *Table) compare(a, b tableRow) int {
+	missing := func(e tableRow) int {
 		if t.sort == ByBPM && e.BPM == 0 || t.sort == ByKey && e.Key == "" {
 			return 1
 		}
@@ -95,6 +107,8 @@ func (t *Table) compare(a, b library.Entry) int {
 	}
 	var c int
 	switch t.sort {
+	case ByOrder:
+		c = cmp.Compare(a.number, b.number)
 	case ByBPM:
 		c = cmp.Compare(a.BPM, b.BPM)
 	case ByKey:
@@ -125,14 +139,18 @@ type tableColumn struct {
 }
 
 func (t *Table) columns() []tableColumn {
-	const fixed = 2 + 7 + 2 + 5 + 1 + 2 + 2 + 6
-	flexible := max(0, t.Width-fixed)
+	overview := max(10, min(t.Width/5, 32))
+	const fixed = 2 + 5 + 1 + 1 + 7 + 2 + 5 + 1 + 2 + 2 + 6
+	flexible := max(0, t.Width-fixed-overview)
 	title := flexible * 55 / 100
+	x := 9 + overview
 	return []tableColumn{
-		{"BPM", ByBPM, 2, 7, true},
-		{"Key", ByKey, 11, 5, false},
-		{"Title", ByTitle, 17, title, false},
-		{"Artist", ByArtist, 19 + title, flexible - title, false},
+		{"#", ByOrder, 2, 5, true},
+		{"", 0, 8, overview, false},
+		{"BPM", ByBPM, x, 7, true},
+		{"Key", ByKey, x + 9, 5, false},
+		{"Title", ByTitle, x + 15, title, false},
+		{"Artist", ByArtist, x + 17 + title, flexible - title, false},
 		{"Time", ByTime, t.Width - 6, 6, true},
 	}
 }
@@ -155,7 +173,7 @@ func (t *Table) search(text string) {
 	t.refresh()
 }
 
-func (t *Table) Handle(e Event) (open string, quit bool) {
+func (t *Table) Handle(e Event) (pick Pick, quit bool) {
 	t.Message = ""
 	switch e.Kind {
 	case Up:
@@ -171,14 +189,32 @@ func (t *Table) Handle(e Event) (open string, quit bool) {
 	case Right:
 		t.move(t.rows())
 	case Press:
+		t.scrubbing = ""
 		return t.click(e.X, e.Y), false
+	case Drag:
+		return t.scrub(e.X), false
+	case Release:
+		t.scrubbing = ""
 	case Rune:
 		return t.key(e.Rune)
 	}
-	return "", false
+	return Pick{}, false
 }
 
-func (t *Table) click(x, y int) (open string) {
+func (t *Table) scrub(x int) Pick {
+	at := slices.IndexFunc(t.shown, func(e tableRow) bool { return e.ID == t.scrubbing })
+	if t.scrubbing == "" || at < 0 {
+		return Pick{}
+	}
+	return Pick{At: t.overviewTime(t.shown[at], x), Seek: true}
+}
+
+func (t *Table) overviewTime(e tableRow, x int) float64 {
+	c := t.columns()[overviewColumn]
+	return float64(max(0, min(x-c.x, c.width-1))) / float64(c.width) * e.Duration
+}
+
+func (t *Table) click(x, y int) Pick {
 	switch at := t.offset + y - tableTop; {
 	case y == 0:
 		for i, tab := range t.tabs() {
@@ -188,25 +224,30 @@ func (t *Table) click(x, y int) (open string) {
 		}
 	case y == 1:
 		for _, c := range t.columns() {
-			if x >= c.x && x < c.x+c.width {
+			if c.sort != 0 && x >= c.x && x < c.x+c.width {
 				t.Sort(c.sort)
 			}
 		}
 	case y < t.Height-1 && at < len(t.shown):
 		t.cursor = at
-		return t.shown[at].Path
+		e := t.shown[at]
+		if c := t.columns()[overviewColumn]; x >= c.x && x < c.x+c.width {
+			t.scrubbing = e.ID
+			return Pick{Path: e.Path, At: t.overviewTime(e, x), Seek: e.ID == t.playingTrack()}
+		}
+		return Pick{Path: e.Path}
 	}
-	return ""
+	return Pick{}
 }
 
-func (t *Table) key(r rune) (open string, quit bool) {
+func (t *Table) key(r rune) (pick Pick, quit bool) {
 	switch {
 	case r == 3:
-		return "", true
+		return Pick{}, true
 	case r == keyEnter || r == ' ' && !t.filtering:
 		t.filtering = false
 		if t.cursor < len(t.shown) {
-			return t.shown[t.cursor].Path, false
+			return Pick{Path: t.shown[t.cursor].Path}, false
 		}
 	case r == keyEscape:
 		t.filtering = false
@@ -228,11 +269,11 @@ func (t *Table) key(r rune) (open string, quit bool) {
 		t.filtering = true
 		t.search("")
 	case r == 'q':
-		return "", true
+		return Pick{}, true
 	case strings.ContainsRune("obktad", r):
 		t.Sort(Sort(r))
 	}
-	return "", false
+	return Pick{}, false
 }
 
 func (t *Table) playingTrack() string {
@@ -281,7 +322,7 @@ func (t *Table) Render() []string { return t.Frame().Lines() }
 
 func (t *Table) Frame() Frame {
 	rows := blank(t.Width, t.Height)
-	if t.Height < 4 || t.Width < 40 {
+	if t.Height < 4 || t.Width < 60 {
 		return rows
 	}
 	t.offset = max(0, min(t.offset, t.cursor, len(t.shown)-t.rows()))
@@ -315,7 +356,14 @@ func (t *Table) Frame() Frame {
 		if e.BPM > 0 {
 			bpm = fmt.Sprintf("%.2f", e.BPM)
 		}
-		for i, text := range []string{bpm, e.Key, e.Title, e.Artist, clock(e.Duration)} {
+		if c := columns[overviewColumn]; e.Overview != nil {
+			head := -1
+			if e.ID == playing {
+				head = min(int(t.Position/e.Duration*float64(c.width)), c.width-1)
+			}
+			drawMini(row[c.x:c.x+c.width], e.Overview, e.Duration, head)
+		}
+		for i, text := range []string{fmt.Sprint(e.number), "", bpm, e.Key, e.Title, e.Artist, clock(e.Duration)} {
 			columns[i].put(row, text, tint)
 		}
 		if t.offset+y == t.cursor {
@@ -324,7 +372,7 @@ func (t *Table) Frame() Frame {
 			}
 		}
 	}
-	footer, tint := "↵/space play  sort: b bpm  k key  t title  a artist  d time  o order   / find  ⇥ playlist  q", faint
+	footer, tint := "↵/space play  sort: b bpm  k key  t title  a artist  d time  o #   / find  ⇥ playlist  q", faint
 	switch {
 	case t.Message != "":
 		footer, tint = t.Message, red

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -63,6 +64,7 @@ type block struct {
 	commands chan command
 	shown    [][]ui.Run
 	status   status
+	at       atomic.Value
 }
 
 func (b *block) Events() <-chan ui.Event  { return b.events }
@@ -116,6 +118,11 @@ func (b *block) Show(s *session) error {
 	} else {
 		now.Position, now.Playing = math.Floor(s.resume.at), s.path != "" && !s.resume.paused
 	}
+	exact := now.Position
+	if s.player != nil {
+		exact = s.player.Position()
+	}
+	b.at.Store(exact)
 	return b.paint(s.model.Frame(), now)
 }
 
@@ -227,10 +234,23 @@ func (h *host) play(ctx context.Context, b *block) error {
 	return err
 }
 
-func (h *host) fromBrowser(path string) string {
+func (h *host) player() *block {
 	h.mu.Lock()
-	b := h.active
-	h.mu.Unlock()
+	defer h.mu.Unlock()
+	return h.active
+}
+
+func (h *host) playing() (path string, position float64) {
+	b := h.player()
+	if b == nil {
+		return "", 0
+	}
+	position, _ = b.at.Load().(float64)
+	return b.session.playing.Load().(string), position
+}
+
+func (h *host) fromBrowser(path string) string {
+	b := h.player()
 	if b == nil {
 		return ""
 	}

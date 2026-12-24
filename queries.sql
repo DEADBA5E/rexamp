@@ -27,7 +27,8 @@ ORDER BY beat;
 
 -- name: LibraryTracks :many
 SELECT p.uuid AS playlist_uuid, p.name AS playlist, ct.track_uuid, ct.file_path, t.title, ar.name AS artist,
-  a.bpm_100 AS analysis_bpm_100, t.bpm_100, a."key" AS analysis_key, t."key", t.duration
+  a.bpm_100 AS analysis_bpm_100, t.bpm_100, a."key" AS analysis_key, t."key", t.duration,
+  (SELECT w.data FROM waveforms w WHERE w.analysis_uuid = a.uuid AND w.kind = 'PWV6' LIMIT 1) AS overview
 FROM catalog_tracks ct
 JOIN tracks t ON t.uuid = ct.track_uuid
 LEFT JOIN artists ar ON ar.uuid = t.artist_uuid

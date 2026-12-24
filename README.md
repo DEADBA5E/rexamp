@@ -4,6 +4,8 @@ DJ music player as rex blocks
 
 A player with a seekable 3-band waveform, and a library browser that sorts by BPM and key.
 
+![The library browser beside the player in Rex](docs/screenshot.png)
+
     go build -o wave . && ./wave [-volume 0.5] [-db library.cdb] FILE
 
 `wave browse [FOLDER]` in another pane picks files for the running player.
@@ -28,7 +30,8 @@ After rebuilding only the binary, run `pkill -f 'wave serve'` and press a key in
 
 | Key | Action |
 | --- | --- |
-| b, k, t, a, d, o | Sort by BPM, key, title, artist, time or library order; again reverses |
+| b, k, t, a, d, o | Sort by BPM, key, title, artist, time or playlist order (#); again reverses |
+| Click or drag a waveform | Play from there, or seek the playing track |
 | Up / Down | Move; hold to repeat |
 | / , Escape | Search, clear |
 | Tab | Next playlist |
