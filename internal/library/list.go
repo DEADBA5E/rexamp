@@ -8,11 +8,13 @@ import (
 	"path/filepath"
 
 	"rex-wave/internal/cdb"
+	"rex-wave/internal/wave"
 )
 
 type Entry struct {
 	ID, Path, Title, Artist, Key string
 	BPM, Duration                float64
+	Overview                     *wave.Wave
 }
 
 type Playlist struct {
@@ -45,6 +47,7 @@ func List(ctx context.Context, dbPath string) ([]Playlist, error) {
 			BPM:      float64(cmp.Or(deref(r.AnalysisBpm100), deref(r.Bpm100))) / 100,
 			Duration: float64(deref(r.Duration)),
 		}
+		e.Overview = wave.FromPWV6(r.Overview, e.Duration)
 		if !seen[e.ID] {
 			seen[e.ID] = true
 			lists[0].Entries = append(lists[0].Entries, e)

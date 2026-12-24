@@ -28,7 +28,8 @@ After rebuilding only the binary, run `pkill -f 'wave serve'` and press a key in
 
 | Key | Action |
 | --- | --- |
-| b, k, t, a, d, o | Sort by BPM, key, title, artist, time or library order; again reverses |
+| b, k, t, a, d, o | Sort by BPM, key, title, artist, time or playlist order (#); again reverses |
+| Click or drag a waveform | Play from there, or seek the playing track |
 | Up / Down | Move; hold to repeat |
 | / , Escape | Search, clear |
 | Tab | Next playlist |

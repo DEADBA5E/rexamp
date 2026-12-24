@@ -21,6 +21,14 @@ func New(bands [][3]uint8, rate float64) *Wave {
 	return w
 }
 
+// ! FromPWV6 reads the overview, which spreads the same three bands evenly over the whole track.
+func FromPWV6(data []byte, duration float64) *Wave {
+	if len(data) < 3 || duration <= 0 {
+		return nil
+	}
+	return FromPWV7(data, float64(len(data)/3)/duration)
+}
+
 func FromPWV7(data []byte, rate float64) *Wave {
 	bands := make([][3]uint8, len(data)/3)
 	for i := range bands {

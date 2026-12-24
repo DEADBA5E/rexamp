@@ -19,7 +19,8 @@ func (h *host) browse(ctx context.Context, b *block, dbPath string) error {
 	var loaded os.FileInfo
 	refresh := func() error {
 		if dbPath == "" {
-			if dbPath = library.Find(h.fromBrowser("")); dbPath == "" {
+			path, _ := h.playing()
+			if dbPath = library.Find(path); dbPath == "" {
 				return errNoLibrary
 			}
 		}
@@ -39,7 +40,7 @@ func (h *host) browse(ctx context.Context, b *block, dbPath string) error {
 		table.Load(lists)
 		return nil
 	}
-	tick := time.NewTicker(time.Second)
+	tick := time.NewTicker(time.Second / 4)
 	defer tick.Stop()
 	failed := refresh()
 	for {
@@ -47,7 +48,7 @@ func (h *host) browse(ctx context.Context, b *block, dbPath string) error {
 			table.Message = failed.Error()
 			failed = nil
 		}
-		table.Playing = h.fromBrowser("")
+		table.Playing, table.Position = h.playing()
 		if err := b.paint(table.Frame(), status{Path: dbPath, Title: filepath.Base(dbPath)}); err != nil {
 			return err
 		}
@@ -58,13 +59,23 @@ func (h *host) browse(ctx context.Context, b *block, dbPath string) error {
 			table.Width, table.Height = z.width, z.height
 		case <-b.commands:
 		case e := <-b.events:
-			open, quit := table.Handle(e)
+			pick, quit := table.Handle(e)
 			if quit {
 				return nil
 			}
-			if open != "" && h.fromBrowser(open) == "" {
-				table.Message = "No player is open. Start one with: rex block new noah.wave.player"
+			if pick == (ui.Pick{}) {
+				continue
 			}
+			player := h.player()
+			if player == nil {
+				table.Message = "No player is open. Start one with: rex block new noah.wave.player"
+				continue
+			}
+			c := command{Open: pick.Path, From: resume{at: pick.At}}
+			if pick.Seek {
+				c = command{Seek: &pick.At}
+			}
+			deliver(player.done, player.commands, c)
 		case <-tick.C:
 			failed = refresh()
 		}

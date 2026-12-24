@@ -13,6 +13,10 @@ func TestList(t *testing.T) {
 		sizes       []int
 	}{
 		{"no playlists", "", []string{"All"}, []int{1}},
+		{"overview", `
+UPDATE tracks SET duration = 2;
+INSERT INTO waveforms (analysis_uuid, waveform_id, kind, entry_bytes, data) VALUES ('a', 1, 'PWV6', 3, x'010203040506');`,
+			[]string{"All"}, []int{1}},
 		{"track in two playlists", `
 INSERT INTO catalog_tracks (uuid, catalog_uuid, track_uuid, provider, file_path) VALUES ('ct2', 'c', 't', 'file', 'B/copy.flac');
 INSERT INTO catalog_playlists (uuid, catalog_uuid, kind, name, position) VALUES ('p1', 'c', 'playlist', 'One', 0), ('p2', 'c', 'playlist', 'Two', 1);
@@ -43,7 +47,14 @@ INSERT INTO catalog_playlist_tracks (catalog_uuid, playlist_uuid, catalog_track_
 				}
 			}
 			want := Entry{ID: "t", Path: filepath.Join(filepath.Dir(path), "Set", "01. Ø [x].flac"), Title: "Title", Artist: "Artist", Key: "8A", BPM: 120.5}
-			if got := lists[0].Entries[0]; got != want {
+			got := lists[0].Entries[0]
+			if tt.name == "overview" {
+				if got.Overview == nil || len(got.Overview.Bands) != 2 || got.Overview.Duration() != 2 {
+					t.Errorf("overview = %+v", got.Overview)
+				}
+				want.Duration, got.Overview = 2, nil
+			}
+			if got != want {
 				t.Errorf("entry = %+v, want %+v", got, want)
 			}
 		})
