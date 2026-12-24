@@ -87,6 +87,8 @@ func TestTableOverview(t *testing.T) {
 	}{
 		{"other track opens there", "/b", []Event{{Kind: Press, X: 16, Y: 3}}, Pick{Path: "/d", At: 200}},
 		{"playing track seeks", "/d", []Event{{Kind: Press, X: 12, Y: 3}}, Pick{Path: "/d", At: 100, Seek: true}},
+		{"in a playlist", "/b", append(keys("\to"), Event{Kind: Press, X: 8, Y: 3}), Pick{Path: "/a", From: Place{Playlist: "set", Name: "Set", Number: 2}}},
+		{"playlist sorted by title keeps its number", "/b", append(keys("\tt"), Event{Kind: Rune, Rune: keyEnter}), Pick{Path: "/b", From: Place{Playlist: "set", Name: "Set", Number: 3}}},
 		{"drag scrubs", "/d", []Event{{Kind: Press, X: 8, Y: 3}, {Kind: Drag, X: 20, Y: 7}}, Pick{At: 300, Seek: true}},
 		{"drag past the end stays in the track", "/d", []Event{{Kind: Press, X: 8, Y: 3}, {Kind: Drag, X: 70, Y: 3}}, Pick{At: 375, Seek: true}},
 		{"drag from a title does nothing", "/d", []Event{{Kind: Press, X: 60, Y: 3}, {Kind: Drag, X: 12, Y: 3}}, Pick{}},

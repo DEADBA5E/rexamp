@@ -230,6 +230,36 @@ func (q *Queries) PlaylistCatalog(ctx context.Context, uuid string) (string, err
 	return catalog_uuid, err
 }
 
+const playlistFiles = `-- name: PlaylistFiles :many
+SELECT ct.file_path FROM catalog_playlist_tracks pt
+JOIN catalog_tracks ct ON ct.uuid = pt.catalog_track_uuid
+WHERE pt.playlist_uuid = ? AND ct.file_path IS NOT NULL
+ORDER BY pt.position
+`
+
+func (q *Queries) PlaylistFiles(ctx context.Context, playlistUuid string) ([]*string, error) {
+	rows, err := q.db.QueryContext(ctx, playlistFiles, playlistUuid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*string
+	for rows.Next() {
+		var file_path *string
+		if err := rows.Scan(&file_path); err != nil {
+			return nil, err
+		}
+		items = append(items, file_path)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const playlistTracks = `-- name: PlaylistTracks :many
 SELECT catalog_track_uuid FROM catalog_playlist_tracks
 WHERE playlist_uuid = ?

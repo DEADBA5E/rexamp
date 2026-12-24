@@ -46,15 +46,17 @@ type decoded struct {
 }
 
 type session struct {
-	dbPath  string
-	output  func() (*audio.Output, error)
-	ready   chan decoded
-	model   *ui.Model
-	path    string
-	player  *audio.Player
-	stop    context.CancelFunc
-	playing atomic.Value
-	resume  resume
+	dbPath   string
+	output   func() (*audio.Output, error)
+	ready    chan decoded
+	model    *ui.Model
+	path     string
+	player   *audio.Player
+	stop     context.CancelFunc
+	playing  atomic.Value
+	resume   resume
+	queue    library.Queue
+	sounding bool
 }
 
 type resume struct {
@@ -96,9 +98,9 @@ func (s *session) open(ctx context.Context, path string) error {
 		s.player.Pause()
 		s.player = nil
 	}
-	s.path = path
+	s.path, s.sounding = path, false
 	s.playing.Store(path)
-	s.model = &ui.Model{Track: track, Width: s.model.Width, Height: s.model.Height}
+	s.model = &ui.Model{Track: track, Playlist: s.queue.Name, Width: s.model.Width, Height: s.model.Height}
 	ctx, s.stop = context.WithCancel(ctx)
 	go func() {
 		d := s.decode(ctx, path, track.Wave == nil)
@@ -144,11 +146,36 @@ func (s *session) handle(ctx context.Context, e ui.Event) (quit bool, err error)
 	if e.Rune == 'p' {
 		direction = -1
 	}
-	next, err := ui.Sibling(s.path, direction)
-	if err != nil || next == s.path {
-		return false, err
+	return false, s.step(ctx, direction)
+}
+
+// ! step follows the playlist the track was started from, or else its folder.
+func (s *session) step(ctx context.Context, direction int) error {
+	if s.queue.Playlist == "" {
+		next, err := ui.Sibling(s.path, direction)
+		if err != nil || next == s.path {
+			return err
+		}
+		return s.open(ctx, next)
 	}
-	return false, s.open(ctx, next)
+	next, queue, err := s.queue.Step(ctx, s.path, direction)
+	if err != nil || next == "" {
+		return err
+	}
+	s.queue = queue
+	return s.open(ctx, next)
+}
+
+func (s *session) tick(ctx context.Context) error {
+	if s.player == nil {
+		return nil
+	}
+	ended := s.sounding && s.player.Ended()
+	s.sounding = s.player.Playing()
+	if err := s.player.Err(); err != nil || !ended {
+		return err
+	}
+	return s.step(ctx, 1)
 }
 
 func openOutput(volume float64) func() (*audio.Output, error) {
@@ -196,6 +223,7 @@ type size struct{ width, height int }
 
 type command struct {
 	Open   string
+	Queue  library.Queue
 	From   resume
 	Seek   *float64
 	Toggle bool
@@ -210,7 +238,7 @@ func (s *session) clearMessage() {
 func (s *session) apply(ctx context.Context, c command) error {
 	switch {
 	case c.Open != "":
-		s.resume = c.From
+		s.resume, s.queue = c.From, c.Queue
 		return s.open(ctx, c.Open)
 	case s.player == nil && c.Seek != nil:
 		s.resume.at = *c.Seek
@@ -240,7 +268,7 @@ func (s *session) run(ctx context.Context, f front, requests <-chan string, inte
 		case d := <-s.ready:
 			failed = s.start(d)
 		case path := <-requests:
-			failed = s.open(ctx, path)
+			failed = s.apply(ctx, command{Open: path})
 		case c := <-f.Commands():
 			s.clearMessage()
 			failed = s.apply(ctx, c)
@@ -255,9 +283,7 @@ func (s *session) run(ctx context.Context, f front, requests <-chan string, inte
 			}
 			failed = err
 		case <-tick.C:
-			if s.player != nil {
-				failed = s.player.Err()
-			}
+			failed = s.tick(ctx)
 		}
 		if failed != nil {
 			s.model.Message = failed.Error()

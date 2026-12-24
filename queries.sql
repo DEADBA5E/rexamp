@@ -48,6 +48,12 @@ SELECT catalog_track_uuid FROM catalog_playlist_tracks
 WHERE playlist_uuid = ?
 ORDER BY position;
 
+-- name: PlaylistFiles :many
+SELECT ct.file_path FROM catalog_playlist_tracks pt
+JOIN catalog_tracks ct ON ct.uuid = pt.catalog_track_uuid
+WHERE pt.playlist_uuid = ? AND ct.file_path IS NOT NULL
+ORDER BY pt.position;
+
 -- name: PlaylistCatalog :one
 SELECT catalog_uuid FROM catalog_playlists WHERE uuid = ?;
 

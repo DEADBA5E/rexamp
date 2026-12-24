@@ -40,6 +40,13 @@ type Pick struct {
 	Path string
 	At   float64
 	Seek bool
+	From Place
+}
+
+// ! Place is where in a playlist a track was picked. It is empty in the list of every track.
+type Place struct {
+	Playlist, Name string
+	Number         int
 }
 
 // ! Edit replaces a playlist's tracks, then selects the Count tracks from First.
@@ -458,11 +465,19 @@ func (t *Table) press(e Event) Pick {
 		t.cursor = at
 		if c := t.columns()[overviewColumn]; e.X >= c.x && e.X < c.x+c.width {
 			t.scrubbing = row.ID
-			return Pick{Path: row.Path, At: t.overviewTime(row, e.X), Seek: row.ID == t.playingTrack()}
+			return Pick{Path: row.Path, At: t.overviewTime(row, e.X), Seek: row.ID == t.playingTrack(), From: t.place(row)}
 		}
 		t.pressed = at + 1
 	}
 	return Pick{}
+}
+
+func (t *Table) place(row tableRow) Place {
+	list := t.Playlist()
+	if list.ID == "" {
+		return Place{}
+	}
+	return Place{Playlist: list.ID, Name: list.Name, Number: row.number}
 }
 
 func (t *Table) outside(e Event) bool {
@@ -504,7 +519,7 @@ func (t *Table) release(e Event) (action Action, err error) {
 		action.Edit, err = t.moveTo(at)
 	case pressed <= len(t.shown):
 		t.marked = nil
-		action.Pick = Pick{Path: t.shown[pressed-1].Path}
+		action.Pick = Pick{Path: t.shown[pressed-1].Path, From: t.place(t.shown[pressed-1])}
 	}
 	return action, err
 }
@@ -538,7 +553,7 @@ func (t *Table) key(r rune) (action Action, err error) {
 	case r == keyEnter || r == ' ' && t.prompt == noPrompt:
 		t.prompt = noPrompt
 		if t.cursor < len(t.shown) {
-			action.Pick = Pick{Path: t.shown[t.cursor].Path}
+			action.Pick = Pick{Path: t.shown[t.cursor].Path, From: t.place(t.shown[t.cursor])}
 		}
 	case r == keyTab && len(t.lists) > 0:
 		t.pick((t.list + 1) % len(t.lists))

@@ -1,0 +1,73 @@
+package library
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestQueueStep(t *testing.T) {
+	const first, second, third = "ct", "ct2", "ct3"
+	tests := []struct {
+		name      string
+		tracks    []string
+		missing   string
+		current   string
+		number    int
+		direction int
+		want      string
+		wantAt    int
+	}{
+		{"next", []string{first, second, third}, "", first, 1, 1, second, 2},
+		{"previous", []string{first, second, third}, "", second, 2, -1, first, 1},
+		{"end", []string{first, second}, "", second, 2, 1, "", 2},
+		{"start", []string{first, second}, "", first, 1, -1, "", 1},
+		{"follows a moved track", []string{third, first, second}, "", first, 1, 1, second, 3},
+		{"removed, next takes its place", []string{first, third}, "", second, 2, 1, third, 2},
+		{"removed, previous", []string{first, third}, "", second, 2, -1, first, 1},
+		{"removed from the end", []string{first, second}, "", third, 3, 1, "", 3},
+		{"second copy", []string{first, second, first, third}, "", first, 3, 1, third, 4},
+		{"skips a missing file", []string{first, second, third}, second, first, 1, 1, third, 3},
+		{"emptied", nil, "", first, 1, 1, "", 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := newEditable(t)
+			exec(t, db, `INSERT INTO tracks (uuid, title) VALUES ('t3', 'Third');
+				INSERT INTO catalog_tracks (uuid, catalog_uuid, track_uuid, provider, file_path) VALUES ('ct3', 'c', 't3', 'file', 'Set/03.flac');`)
+			lists, err := List(t.Context(), db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			paths := map[string]string{}
+			for _, e := range lists[0].Entries {
+				paths[e.CatalogTrack] = e.Path
+				if e.CatalogTrack == tt.missing {
+					continue
+				}
+				if err := os.MkdirAll(filepath.Dir(e.Path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(e.Path, nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			id, err := NewPlaylist(t.Context(), db, "NYE")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := SetPlaylist(t.Context(), db, id, nil, tt.tracks); err != nil {
+				t.Fatal(err)
+			}
+			queue := Queue{Library: db, Playlist: id, Name: "NYE", Number: tt.number}
+			got, next, err := queue.Step(t.Context(), paths[tt.current], tt.direction)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != paths[tt.want] || next.Number != tt.wantAt {
+				t.Errorf("got %q at %d, want %q at %d", strings.TrimPrefix(got, filepath.Dir(db)), next.Number, tt.want, tt.wantAt)
+			}
+		})
+	}
+}

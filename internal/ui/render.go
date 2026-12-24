@@ -122,6 +122,9 @@ func (m *Model) header(row []cell) {
 		info += "  " + m.Track.Key
 	}
 	put(row, 0, title, white)
+	if m.Playlist != "" {
+		info = strings.TrimSpace(m.Playlist + "  " + info)
+	}
 	if n := len([]rune(info)); n > 0 && n+2 < len(row) {
 		put(row, len(row)-n-2, "  "+info, gray)
 	}
