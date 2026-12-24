@@ -3,12 +3,27 @@ local binary = rex.fs.realpath(rex.fs.script_dir() .. "/wave.lua"):match("^(.*)/
 local blocks, waiting, styles = {}, {}, {}
 local helper, starting, partial = nil, false, ""
 
+-- ! The helper draws for a dark theme. These are the same colours for a light one.
+local light = {
+  ["#f0f0f0"] = "#1c1c1c",
+  ["#8a8a8a"] = "#666666",
+  ["#4a4a4a"] = "#8c8c8c",
+  ["#34d058"] = "#14762f",
+  ["#7fb2ff"] = "#0a55c4",
+  ["#2c3e5c"] = "#cfe0fb",
+}
+
+local function themed(color)
+  if color == "" then return nil end
+  return light[color] and { light = light[color], dark = color } or color
+end
+
 local function style(foreground, background, reverse)
   local key = foreground .. "|" .. background .. "|" .. tostring(reverse)
   if not styles[key] then
     styles[key] = rex.tui.style({
-      fg = foreground ~= "" and foreground or nil,
-      bg = background ~= "" and background or nil,
+      fg = themed(foreground),
+      bg = themed(background),
       reverse = reverse or nil,
     })
   end

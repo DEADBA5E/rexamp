@@ -4,6 +4,8 @@ DJ music player as rex blocks
 
 A player with a seekable 3-band waveform, and a library browser that sorts by BPM and key.
 
+![The library browser beside the player in Rex](docs/screenshot.png)
+
     go build -o wave . && ./wave [-volume 0.5] [-db library.cdb] FILE
 
 `wave browse [FOLDER]` in another pane picks files for the running player.
