@@ -9,12 +9,12 @@ import (
 )
 
 func newTable() *Table {
-	a := library.Entry{ID: "a", Path: "/a", Title: "Alpha", Artist: "Zed", Key: "10A", BPM: 128, Duration: 300}
-	b := library.Entry{ID: "b", Path: "/b", Title: "beta", Artist: "Yan", Key: "2A", BPM: 100, Duration: 200}
-	c := library.Entry{ID: "c", Path: "/c", Title: "Gamma", Artist: "Xi", Duration: 100}
-	d := library.Entry{ID: "d", Path: "/d", Title: "Delta", Artist: "Wu", Key: "2B", BPM: 128, Duration: 400}
+	a := library.Entry{ID: "a", CatalogTrack: "a", Catalog: "cat", Path: "/a", Title: "Alpha", Artist: "Zed", Key: "10A", BPM: 128, Duration: 300}
+	b := library.Entry{ID: "b", CatalogTrack: "b", Catalog: "cat", Path: "/b", Title: "beta", Artist: "Yan", Key: "2A", BPM: 100, Duration: 200}
+	c := library.Entry{ID: "c", CatalogTrack: "c", Catalog: "cat", Path: "/c", Title: "Gamma", Artist: "Xi", Duration: 100}
+	d := library.Entry{ID: "d", CatalogTrack: "d", Catalog: "cat", Path: "/d", Title: "Delta", Artist: "Wu", Key: "2B", BPM: 128, Duration: 400}
 	t := &Table{Width: 80, Height: 10}
-	t.Load([]library.Playlist{{Name: "All", Entries: []library.Entry{a, b, c, d}}, {Name: "Set", Entries: []library.Entry{d, a}}})
+	t.Load([]library.Playlist{{Name: "All", Entries: []library.Entry{a, b, c, d}}, {ID: "set", Catalog: "cat", Name: "Set", Entries: []library.Entry{d, a, b}}, {ID: "nye", Catalog: "cat", Name: "NYE"}})
 	return t
 }
 
@@ -27,7 +27,7 @@ func keys(text string) []Event {
 }
 
 func TestTable(t *testing.T) {
-	press := func(x, y int) []Event { return []Event{{Kind: Press, X: x, Y: y}} }
+	press := func(x, y int) []Event { return []Event{{Kind: Press, X: x, Y: y}, {Kind: Release, X: x, Y: y}} }
 	tests := []struct {
 		name   string
 		events []Event
@@ -44,11 +44,11 @@ func TestTable(t *testing.T) {
 		{"click bpm header", press(30, 1), "dabc", ""},
 		{"click row plays", press(60, 3), "bdac", "/d"},
 		{"click footer does nothing", press(20, 9), "bdac", ""},
-		{"tab picks playlist", keys("\to"), "da", ""},
+		{"tab picks playlist", keys("\to"), "dab", ""},
 		{"click number header", press(6, 1), "abcd", ""},
 		{"click overview header does nothing", press(12, 1), "bdac", ""},
 		{"library order reversed", keys("oo"), "dcba", ""},
-		{"click playlist", press(10, 0), "da", ""},
+		{"click playlist", press(10, 0), "bda", ""},
 		{"find", keys("/a 128"), "da", ""},
 		{"find then play", keys("/beta\r"), "b", "/b"},
 		{"space plays", keys(" "), "bdac", "/b"},
@@ -65,7 +65,7 @@ func TestTable(t *testing.T) {
 			var pick Pick
 			for _, e := range tt.events {
 				table.Frame()
-				pick, _ = table.Handle(e)
+				pick = table.Handle(e).Pick
 			}
 			order := ""
 			for _, e := range table.shown {
@@ -99,7 +99,7 @@ func TestTableOverview(t *testing.T) {
 			var got Pick
 			for _, e := range tt.events {
 				table.Frame()
-				got, _ = table.Handle(e)
+				got = table.Handle(e).Pick
 			}
 			if got != tt.want {
 				t.Errorf("pick = %+v, want %+v", got, tt.want)
@@ -121,9 +121,114 @@ func TestTableFrame(t *testing.T) {
 	}
 	table.Width, table.Height = 80, 10
 	text := strings.Join(table.Render(), "\n")
-	for _, want := range []string{"BPM ▲", "128.00", "▶", "All 4", "Set 2", "5:00", "┃", "#"} {
+	for _, want := range []string{"BPM ▲", "128.00", "▶", "All 4", "Set 3", "5:00", "┃", "#"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("frame lacks %q", want)
 		}
+	}
+}
+
+func TestTableEdit(t *testing.T) {
+	at := func(kind Kind, x, y int) Event { return Event{Kind: kind, X: x, Y: y} }
+	shift := func(kind Kind) Event { return Event{Kind: kind, Shift: true} }
+	backspace := Event{Kind: Rune, Rune: keyBackspace}
+	tests := []struct {
+		name    string
+		show    string
+		events  []Event
+		want    string
+		first   int
+		message error
+	}{
+		{"drag down lands on the row", "Set", []Event{at(Press, 50, 2), at(Drag, 50, 3), at(Release, 50, 3)}, "adb", 1, nil},
+		{"drag up", "Set", []Event{at(Press, 50, 4), at(Drag, 50, 2), at(Release, 50, 2)}, "bda", 0, nil},
+		{"drag below the end", "Set", []Event{at(Press, 50, 2), at(Drag, 50, 8), at(Release, 50, 8)}, "abd", 2, nil},
+		{"drag back does nothing", "Set", []Event{at(Press, 50, 3), at(Drag, 50, 2), at(Drag, 50, 3), at(Release, 50, 3)}, "", 0, nil},
+		{"shift down", "Set", []Event{shift(Down)}, "adb", 1, nil},
+		{"shift up at the top", "Set", []Event{shift(Up)}, "", 0, nil},
+		{"shift up", "Set", []Event{{Kind: Down}, shift(Up)}, "adb", 0, nil},
+		{"marked tracks move together", "Set", append(keys("x"), Event{Kind: Down}, keys("x")[0], shift(Up)), "dba", 0, nil},
+		{"remove", "Set", []Event{backspace}, "ab", 0, nil},
+		{"remove works when sorted", "Set", append(keys("b"), backspace), "ab", 0, nil},
+		{"move needs playlist order", "Set", append(keys("b"), shift(Down)), "", 0, errNotOrder},
+		{"all is read only", "", []Event{shift(Down)}, "", 0, errAllTracks},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			table := newTable()
+			table.Show(tt.show)
+			table.Select(0, 1)
+			var edit *Edit
+			for _, e := range tt.events {
+				table.Frame()
+				edit = table.Handle(e).Edit
+			}
+			got, first := "", 0
+			if edit != nil {
+				got, first = strings.Join(edit.After, ""), edit.First
+				if strings.Join(edit.Before, "") != "dab" {
+					t.Errorf("before = %v", edit.Before)
+				}
+			}
+			message := ""
+			if tt.message != nil {
+				message = tt.message.Error()
+			}
+			if got != tt.want || first != tt.first || table.Message != message {
+				t.Errorf("after %q first %d message %q, want %q %d %q", got, first, table.Message, tt.want, tt.first, message)
+			}
+		})
+	}
+}
+
+func TestTableMovesPastItsCopy(t *testing.T) {
+	table := newTable()
+	entries := table.lists[1].Entries
+	table.lists[1].Entries = append(entries[:1:1], entries...)
+	table.Show("Set")
+	table.Select(0, 1)
+	edit := table.Handle(Event{Kind: Down, Shift: true}).Edit
+	if edit == nil || edit.First != 1 {
+		t.Errorf("edit = %+v, want the selection on the second copy", edit)
+	}
+}
+
+func TestTableDragToAnotherBlock(t *testing.T) {
+	from, to := newTable(), newTable()
+	for _, e := range append(keys("xx"), Event{Kind: Press, X: 50, Y: 2}, Event{Kind: Drag, X: 90, Y: 4}) {
+		from.Frame()
+		from.Handle(e)
+	}
+	entries := from.Dragging()
+	if len(entries) != 2 || entries[0].ID != "b" || entries[1].ID != "d" {
+		t.Fatalf("dragging %+v", entries)
+	}
+	if !from.Handle(Event{Kind: Release, X: 90, Y: 4}).Handoff || from.Dragging() != nil {
+		t.Error("release outside is not a handoff")
+	}
+	if _, err := to.Insert(entries, 3); err != errAllTracks {
+		t.Errorf("drop on all: %v", err)
+	}
+	for _, tt := range []struct{ show, want string }{{"nye", "bd"}, {"Set", "dbdab"}} {
+		to.Show(tt.show)
+		edit, err := to.Insert(entries, 3)
+		if err != nil || strings.Join(edit.After, "") != tt.want {
+			t.Errorf("drop on %s: %+v %v", tt.show, edit, err)
+		}
+	}
+	entries[0].Catalog = "other"
+	if _, err := to.Insert(entries, 3); err == nil {
+		t.Error("tracks from another catalog were accepted")
+	}
+}
+
+func TestTableNewPlaylist(t *testing.T) {
+	table := newTable()
+	var action Action
+	for _, e := range keys("nNYE b\r") {
+		action = table.Handle(e)
+	}
+	if action.New != "NYE b" || table.sort != ByBPM {
+		t.Errorf("new = %q", action.New)
 	}
 }
