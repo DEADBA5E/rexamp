@@ -1,0 +1,20 @@
+# rexamp
+
+Music apps that run as blocks in the [Rex](https://www.superlogical.com/rex) terminal. These are demos, so expect rough edges.
+
+| Project | What it does |
+| --- | --- |
+| [player](player) | A DJ music player and library browser with waveforms, BPM, key and playlists |
+| [tracker](tracker) | A ProTracker-style music tracker that edits `.mod` files and also plays `.s3m` files |
+
+![The library browser beside the player in Rex](player/docs/screenshot.png)
+
+## Layout
+
+Each project is a separate Go program in its own folder, with its own `go.mod`, README and list of keys. Run its commands from that folder. They share no code, so one can change without breaking the other.
+
+Both work the same way. A Lua file in `rex/` tells Rex about the blocks. The blocks talk to one background program, which draws them and plays the sound. To start a new project, copy that shape.
+
+## Licence
+
+[MIT](LICENSE). The tracker's players are ports of BSD-licensed code, as its README explains.
