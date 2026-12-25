@@ -32,6 +32,7 @@ const (
 
 var (
 	errAllTracks = errors.New("All can't be edited: open a playlist, or press n to make one")
+	errArchive   = errors.New("Press E to leave the archive first, then move tracks")
 	errNotOrder  = errors.New("Press o to sort by # first, and Escape to clear a search, then move tracks")
 )
 
@@ -43,10 +44,11 @@ type Pick struct {
 	From Place
 }
 
-// ! Place is where in a playlist a track was picked. It is empty in the list of every track.
+// ! Place is where in a playlist a track was picked. In the list of every track it only has a view.
 type Place struct {
 	Playlist, Name string
 	Number         int
+	View           library.View
 }
 
 // ! Edit replaces a playlist's tracks, then selects the Count tracks from First.
@@ -65,6 +67,7 @@ type Action struct {
 	Copy, Paste bool
 	Undo, Quit  bool
 	Toggle      bool
+	Archive     bool
 }
 
 type tableRow struct {
@@ -87,6 +90,7 @@ type Table struct {
 	Width, Height            int
 	lists                    []library.Playlist
 	list                     int
+	view                     library.View
 	sort                     Sort
 	descending               bool
 	filter, name             string
@@ -107,7 +111,27 @@ func (t *Table) Load(lists []library.Playlist) {
 	}
 	t.lists, t.playingPath = lists, ""
 	t.list = max(0, slices.IndexFunc(lists, func(p library.Playlist) bool { return p.ID == current }))
+	t.refreshInPlace()
+}
+
+// ! refreshInPlace moves the cursor to the next track when the selected one is no longer shown.
+func (t *Table) refreshInPlace() {
+	before, at := t.shown, t.cursor
 	t.refresh()
+	if at >= len(before) || slices.ContainsFunc(t.shown, func(r tableRow) bool { return r.ID == before[at].ID }) {
+		return
+	}
+	left := map[int]bool{}
+	for _, r := range t.shown {
+		left[r.number] = true
+	}
+	t.cursor = 0
+	for _, r := range before[:at] {
+		if left[r.number] {
+			t.cursor++
+		}
+	}
+	t.cursor = max(0, min(t.cursor, len(t.shown)-1))
 }
 
 func (t *Table) Playlist() library.Playlist {
@@ -137,7 +161,12 @@ func (t *Table) Select(first, count int) {
 			t.mark(first + i + 1)
 		}
 	}
-	t.cursor = max(0, slices.IndexFunc(t.shown, func(r tableRow) bool { return r.number == first+1 }))
+	t.cursor = max(0, len(t.shown)-1)
+	for i, r := range t.shown {
+		if r.number > first && (t.shown[t.cursor].number <= first || r.number < t.shown[t.cursor].number) {
+			t.cursor = i
+		}
+	}
 }
 
 func (t *Table) mark(number int) {
@@ -176,12 +205,16 @@ func (t *Table) Dragging() []library.Entry {
 	return t.Selected()
 }
 
-func (t *Table) inOrder() bool { return t.sort == ByOrder && !t.descending && t.filter == "" }
+func (t *Table) inOrder() bool {
+	return t.sort == ByOrder && !t.descending && t.filter == "" && t.view != library.Archived
+}
 
 func (t *Table) editable() error {
 	switch {
 	case t.Playlist().ID == "":
 		return errAllTracks
+	case t.view == library.Archived:
+		return errArchive
 	case !t.inOrder():
 		return errNotOrder
 	}
@@ -198,6 +231,14 @@ func (t *Table) Hover(y int) {
 
 func (t *Table) slot(y int) int {
 	return max(0, min(t.offset+y-tableTop, len(t.shown)))
+}
+
+// ! position turns a slot between shown rows into one in the whole playlist, where some tracks may be hidden.
+func (t *Table) position(slot int) int {
+	if slot < len(t.shown) {
+		return t.shown[slot].number - 1
+	}
+	return len(t.Playlist().Entries)
 }
 
 // ! Insert adds tracks at row y, or at the end when the list isn't in its own order.
@@ -219,7 +260,7 @@ func (t *Table) Insert(entries []library.Entry, y int) (*Edit, error) {
 	}
 	at := len(list.Entries)
 	if t.inOrder() {
-		at = t.slot(y)
+		at = t.position(t.slot(y))
 	}
 	before := list.Tracks()
 	return &Edit{Playlist: list.ID, Before: before, After: slices.Insert(slices.Clone(before), at, added...), First: at, Count: len(added)}, nil
@@ -272,9 +313,11 @@ func (t *Table) moveBy(delta int) (*Edit, error) {
 		return nil, nil
 	}
 	if delta < 0 {
-		return t.moveTo(max(0, rows[0].number-2))
+		first := slices.Index(t.shown, rows[0])
+		return t.moveTo(t.position(max(0, first-1)))
 	}
-	return t.moveTo(min(len(t.shown), rows[len(rows)-1].number+1))
+	last := slices.Index(t.shown, rows[len(rows)-1])
+	return t.moveTo(t.position(min(len(t.shown), last+2)))
 }
 
 func (t *Table) remove() (*Edit, error) {
@@ -304,6 +347,9 @@ func (t *Table) refresh() {
 	if t.list < len(t.lists) {
 		words := strings.Fields(strings.ToLower(t.filter))
 		for i, e := range t.lists[t.list].Entries {
+			if !t.view.Shows(e.Archived) {
+				continue
+			}
 			text := strings.ToLower(fmt.Sprintf("%s %s %s %.2f", e.Title, e.Artist, e.Key, e.BPM))
 			if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(text, w) }) {
 				t.shown = append(t.shown, tableRow{e, i + 1})
@@ -477,9 +523,9 @@ func (t *Table) press(e Event) Pick {
 func (t *Table) place(row tableRow) Place {
 	list := t.Playlist()
 	if list.ID == "" {
-		return Place{}
+		return Place{View: t.view}
 	}
-	return Place{Playlist: list.ID, Name: list.Name, Number: row.number}
+	return Place{Playlist: list.ID, Name: list.Name, Number: row.number, View: t.view}
 }
 
 func (t *Table) outside(e Event) bool {
@@ -518,7 +564,7 @@ func (t *Table) release(e Event) (action Action, err error) {
 	case dragged && t.outside(e):
 		action.Handoff = true
 	case dragged:
-		action.Edit, err = t.moveTo(at)
+		action.Edit, err = t.moveTo(t.position(at))
 	case pressed <= len(t.shown):
 		t.marked = nil
 		action.Pick = Pick{Path: t.shown[pressed-1].Path, From: t.place(t.shown[pressed-1])}
@@ -615,6 +661,11 @@ func (t *Table) command(r rune) (action Action, err error) {
 		action.Copy = len(t.selection()) > 0
 	case 'v':
 		action.Paste = true
+	case 'e':
+		action.Archive = len(t.selection()) > 0
+	case 'E':
+		t.view = (t.view + 1) % 3
+		t.refreshInPlace()
 	case 'u':
 		action.Undo = true
 	case keyBackspace:
@@ -642,8 +693,23 @@ func (t *Table) playingTrack() string {
 func (t *Table) tabs() []tableColumn {
 	var tabs []tableColumn
 	x := 2
-	for _, p := range t.lists {
-		name := fmt.Sprintf("%s %d", p.Name, len(p.Entries))
+	for i, p := range t.lists {
+		shown, archived := 0, 0
+		for _, e := range p.Entries {
+			if t.view.Shows(e.Archived) {
+				shown++
+			}
+			if e.Archived {
+				archived++
+			}
+		}
+		name := fmt.Sprintf("%s %d", p.Name, shown)
+		switch {
+		case t.view == library.Archived:
+			name += " archived"
+		case i == t.list && archived > 0:
+			name += fmt.Sprintf(" (%d archived)", archived)
+		}
 		width := len([]rune(name))
 		tabs = append(tabs, tableColumn{name: name, x: x, width: width})
 		x += width + 3
@@ -700,6 +766,9 @@ func (t *Table) Frame() Frame {
 	for y := range min(t.rows(), len(t.shown)-t.offset) {
 		row, e := rows[tableTop+y], t.shown[t.offset+y]
 		tint := white
+		if e.Archived && t.view == library.Everything {
+			tint = faint
+		}
 		if e.ID == playing {
 			tint = green
 			mark := "▶"
@@ -735,6 +804,10 @@ func (t *Table) Frame() Frame {
 	}
 	if at := t.over - 1 - t.offset; t.over > len(t.shown) && at < t.rows() {
 		put(rows[tableTop+at], 2, "+ add at the end", green)
+	} else if len(t.shown) == 0 && t.filter == "" && t.view == library.Archived {
+		put(rows[tableTop], 2, "Nothing is archived here", gray)
+	} else if len(t.shown) == 0 && t.filter == "" && len(t.Playlist().Entries) > 0 {
+		put(rows[tableTop], 2, "Every track here is archived. Press E to see them", gray)
 	} else if len(t.shown) == 0 && t.filter == "" && t.Playlist().ID != "" {
 		put(rows[tableTop], 2, "Drag tracks here from another block, or copy with y and paste with v", gray)
 	}
@@ -767,8 +840,12 @@ func (t *Table) footer() (string, color) {
 		return fmt.Sprintf("/%s   %d found", t.filter, len(t.shown)), white
 	case len(t.marked) > 0:
 		return tracks(len(t.marked)) + " marked: drag, y copy, esc clear", white
+	case t.view == library.Archived:
+		return "Only archived tracks  ↵ play  space pause  e restore  E show everything", white
+	case t.view == library.Everything:
+		return "Archived tracks too  ↵ play  space pause  e archive or restore  E hide archived", white
 	case t.Playlist().ID == "":
-		return "↵ play  space pause  b k t a d o sort  / find  ⇥ playlist  x mark  y copy  n new playlist  q", faint
+		return "↵ play  space pause  e archive  E view  b k t a d o sort  / find  ⇥ playlist  x mark  y copy  n new playlist  q", faint
 	}
-	return "↵ play  space pause  ⇧↑↓ move  x mark  y copy  v paste  ⌫ remove  u undo  w open beside  n new", faint
+	return "↵ play  space pause  e archive  E view  ⇧↑↓ move  x mark  y copy  v paste  ⌫ remove  u undo  w open beside  n new", faint
 }

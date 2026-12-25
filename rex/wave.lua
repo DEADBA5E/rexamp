@@ -204,7 +204,7 @@ for _, key in ipairs({ "left", "right" }) do
   bind(player, key, { key = key })
   bind(player, "shift+" .. key, { key = key, shift = true })
 end
-for _, key in ipairs({ "up", "down", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "+", "=", "-", "[", "]", "n", "p", "q" }) do bind(player, key, { key = key }) end
+for _, key in ipairs({ "up", "down", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "+", "=", "-", "[", "]", "n", "p", "e", "q" }) do bind(player, key, { key = key }) end
 bind(player, "space", { key = " " })
 
 local function mouse(self, event)

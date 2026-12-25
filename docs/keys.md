@@ -12,6 +12,7 @@
 | n / p | Next / previous track of the playlist it was started from, or file in the folder |
 | Space, or click Play / Pause | Pause or play, also while a track is loading |
 | Click ◀◀ / ▶▶ | Previous / next track |
+| e | Archive the playing track and go to the next one, or restore it if it is archived |
 | q | Quit |
 
 ## Library
@@ -26,6 +27,18 @@
 | / , Escape | Search, clear |
 | Tab | Next playlist |
 | Left / Right | Page up / down |
+
+## Archive
+
+Archive the tracks you don't want. They disappear from every list, and playback skips them.
+
+| Key | Action |
+| --- | --- |
+| e | Archive the selected or marked tracks, or restore them if they are archived |
+| Shift+E | Show only archived tracks, then everything, then hide them again |
+| u | Undo |
+
+Tracks stay in their playlists while archived, and no file is deleted. Tabs show how many are hidden. The archive is a playlist called `Archive` in the `.cdb` library, so other tools can read it.
 
 ## Playlists
 

@@ -186,7 +186,7 @@ func (m *Model) footer(row []cell, pos, total float64) {
 	}
 	put(row, x, now, white)
 	end := clock(total)
-	help := "space  ←/→ 5s  ⇧ 30s  0-9  [ ] cue  n/p track  scroll zoom  q"
+	help := "space  ←/→ 5s  ⇧ 30s  0-9  [ ] cue  n/p track  e archive  scroll zoom  q"
 	if at := (len(row) - len([]rune(help))) / 2; at > x+len(now)+2 {
 		put(row, at, help, faint)
 	}

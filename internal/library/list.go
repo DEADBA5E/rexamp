@@ -17,6 +17,7 @@ type Entry struct {
 	CatalogTrack, Catalog        string
 	BPM, Duration                float64
 	Overview                     *wave.Wave
+	Archived                     bool
 }
 
 // ! The list of every track has no ID, because it can't be edited.
@@ -57,9 +58,16 @@ func List(ctx context.Context, dbPath string) ([]Playlist, error) {
 	for _, w := range waves {
 		overviews[w.AnalysisUuid] = w.Data
 	}
+	archived, err := archivedTracks(ctx, q)
+	if err != nil {
+		return nil, err
+	}
 	lists := []Playlist{{Name: "All"}}
 	index := map[string]int{}
 	for _, p := range playlists {
+		if p.Name == ArchiveName {
+			continue
+		}
 		index[p.Uuid] = len(lists)
 		lists = append(lists, Playlist{ID: p.Uuid, Catalog: p.CatalogUuid, Name: p.Name})
 	}
@@ -68,18 +76,8 @@ func List(ctx context.Context, dbPath string) ([]Playlist, error) {
 		if r.FilePath == nil {
 			continue
 		}
-		path := audioPath(dbPath, r.FilePath)
-		e := Entry{
-			ID:           r.TrackUuid,
-			CatalogTrack: r.CatalogTrackUuid,
-			Catalog:      r.CatalogUuid,
-			Path:         path,
-			Title:        cmp.Or(deref(r.Title), filepath.Base(path)),
-			Artist:       deref(r.Artist),
-			Key:          cmp.Or(deref(r.AnalysisKey), deref(r.Key)),
-			BPM:          float64(cmp.Or(deref(r.AnalysisBpm100), deref(r.Bpm100))) / 100,
-			Duration:     float64(deref(r.Duration)),
-		}
+		e := newEntry(dbPath, r)
+		e.Archived = archived[e.ID]
 		e.Overview = wave.FromPWV6(overviews[deref(r.AnalysisUuid)], e.Duration)
 		if !seen[e.ID] {
 			seen[e.ID] = true
@@ -90,6 +88,21 @@ func List(ctx context.Context, dbPath string) ([]Playlist, error) {
 		}
 	}
 	return lists, nil
+}
+
+func newEntry(dbPath string, r cdb.ListTrackSummariesRow) Entry {
+	path := audioPath(dbPath, r.FilePath)
+	return Entry{
+		ID:           r.TrackUuid,
+		CatalogTrack: r.CatalogTrackUuid,
+		Catalog:      r.CatalogUuid,
+		Path:         path,
+		Title:        cmp.Or(deref(r.Title), filepath.Base(path)),
+		Artist:       deref(r.Artist),
+		Key:          cmp.Or(deref(r.AnalysisKey), deref(r.Key)),
+		BPM:          float64(cmp.Or(deref(r.AnalysisBpm100), deref(r.Bpm100))) / 100,
+		Duration:     float64(deref(r.Duration)),
+	}
 }
 
 func playlists(ctx context.Context, q *cdb.Queries) ([]cdb.CatalogPlaylist, error) {

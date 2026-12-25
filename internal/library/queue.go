@@ -14,9 +14,11 @@ type Queue struct {
 	Playlist string `json:"playlist"`
 	Name     string `json:"name"`
 	Number   int    `json:"number"`
+	View     View   `json:"view,omitempty"`
 }
 
-// ! Step finds the track after or before current in the playlist as it is saved now, skipping missing files.
+// ! Step finds the track after or before current in the playlist as it is saved now. It skips missing files, and
+// ! tracks the view it was started from doesn't show.
 // ! The path is empty at either end.
 func (q Queue) Step(ctx context.Context, current string, direction int) (string, Queue, error) {
 	db, err := cdb.OpenQuick(ctx, q.Library)
@@ -24,7 +26,12 @@ func (q Queue) Step(ctx context.Context, current string, direction int) (string,
 		return "", q, fmt.Errorf("opening library: %w", err)
 	}
 	defer db.Close()
-	rows, err := cdb.New(db).ListPlaylistTrackSummaries(ctx, q.Playlist)
+	queries := cdb.New(db)
+	archived, err := archivedTracks(ctx, queries)
+	if err != nil {
+		return "", q, err
+	}
+	rows, err := queries.ListPlaylistTrackSummaries(ctx, q.Playlist)
 	if err != nil {
 		return "", q, fmt.Errorf("reading playlist: %w", err)
 	}
@@ -33,6 +40,9 @@ func (q Queue) Step(ctx context.Context, current string, direction int) (string,
 		paths[i] = audioPath(q.Library, r.FilePath)
 	}
 	for i := q.after(paths, current, direction); i >= 0 && i < len(paths); i += direction {
+		if !q.View.Shows(archived[rows[i].TrackUuid]) {
+			continue
+		}
 		if info, err := os.Stat(paths[i]); err == nil && !info.IsDir() {
 			q.Number = i + 1
 			return paths[i], q, nil
