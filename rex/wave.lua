@@ -76,7 +76,7 @@ local function receive(line)
   if status then
     if status.path ~= "" then
       if block.cache.library then
-        block.state.library, block.state.playlist = status.path, status.playlist
+        block.state.library, block.state.playlist, block.state.folded = status.path, status.playlist, status.folded
       else
         block.state.path, block.state.position, block.state.playing = status.path, status.position, status.playing
         block.state.queue = status.queue
@@ -142,7 +142,7 @@ local function revive()
   for _, block in pairs(blocks) do
     if block.cache.error then
       block.cache.error = nil
-      send(block, block.cache.library and { library = block.state.library or "", playlist = block.state.playlist } or {})
+      send(block, block.cache.library and { library = block.state.library or "", playlist = block.state.playlist, tree = block.cache.tree, folded = block.state.folded } or {})
       if block.cache.width then send(block, { size = { block.cache.width, block.cache.height } }) end
       if block.state.path then
         send(block, { open = block.state.path, queue = block.state.queue, at = block.state.position or 0, paused = not block.state.playing })
@@ -204,7 +204,7 @@ for _, key in ipairs({ "left", "right" }) do
   bind(player, key, { key = key })
   bind(player, "shift+" .. key, { key = key, shift = true })
 end
-for _, key in ipairs({ "up", "down", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "+", "=", "-", "[", "]", "n", "p", "q" }) do bind(player, key, { key = key }) end
+for _, key in ipairs({ "up", "down", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "+", "=", "-", "[", "]", "n", "p", "s", "e", "q" }) do bind(player, key, { key = key }) end
 bind(player, "space", { key = " " })
 
 local function mouse(self, event)
@@ -255,7 +255,7 @@ local function neighbour(self, event)
   if dx == 0 then y = dy < 0 and mine[2] - near or mine[2] + mine[4] + near end
   for id, rect in pairs(self.cache.around) do
     local other = blocks[id]
-    if other and other ~= self and other.cache.library
+    if other and other ~= self and other.cache.library and not other.cache.tree
       and x >= rect[1] and x < rect[1] + rect[3] and y >= rect[2] and y < rect[2] + rect[4] then
       return other, dx == 0 and 100000 or math.floor((y - rect[2]) * down + 0.5) - 1
     end
@@ -335,6 +335,25 @@ local library = rex.block_type({
   close = close,
 })
 library.on.mouse = library_mouse
+
+local tree = rex.block_type({
+  name = "noah.wave.tree",
+  title = "Music Sets",
+  description = "Lists the folders and playlists of a .cdb library, with the tracks left to star or archive in each.",
+  options = { path = "string?" },
+  repeats = { "up", "down" },
+  create = function(self)
+    blocks[self.id] = self
+    self.cache.rows, self.cache.library, self.cache.tree = {}, true, true
+    send(self, { library = self.state.library or self.options.path or "", tree = true, folded = self.state.folded })
+  end,
+  draw = draw,
+  close = close,
+})
+tree.on.mouse = mouse
+for _, key in ipairs({ "left", "right", "up", "down" }) do bind(tree, key, { key = key }) end
+for name, key in pairs({ enter = "\r", space = " " }) do bind(tree, name, { key = key }) end
+for _, key in ipairs({ "s", "e", "n", "p", ".", "q" }) do bind(tree, key, { key = key }) end
 
 for _, key in ipairs({ "left", "right", "up", "down" }) do bind(library, key, { key = key }) end
 for _, key in ipairs({ "up", "down" }) do bind(library, "shift+" .. key, { key = key, shift = true }) end

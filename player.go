@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -37,6 +38,8 @@ func loadTrack(ctx context.Context, path, dbPath string) (*library.Track, error)
 	}
 	return track, err
 }
+
+var errNotListed = errors.New("no library lists this track, so it can't be starred or archived")
 
 type decoded struct {
 	path   string
@@ -151,6 +154,10 @@ func (s *session) handle(ctx context.Context, e ui.Event) (quit bool, err error)
 			return false, s.step(ctx, 1)
 		case 'p':
 			return false, s.step(ctx, -1)
+		case 'e':
+			return false, s.archive(ctx)
+		case 's':
+			return false, s.star(ctx)
 		}
 	}
 	return s.model.Handle(e)
@@ -159,11 +166,7 @@ func (s *session) handle(ctx context.Context, e ui.Event) (quit bool, err error)
 // ! step follows the playlist the track was started from, or else its folder.
 func (s *session) step(ctx context.Context, direction int) error {
 	if s.queue.Playlist == "" {
-		next, err := ui.Sibling(s.path, direction)
-		if err != nil || next == s.path {
-			return err
-		}
-		return s.open(ctx, next)
+		return s.stepFolder(ctx, direction)
 	}
 	next, queue, err := s.queue.Step(ctx, s.path, direction)
 	if err != nil || next == "" {
@@ -171,6 +174,87 @@ func (s *session) step(ctx context.Context, direction int) error {
 	}
 	s.queue = queue
 	return s.open(ctx, next)
+}
+
+func (s *session) stepFolder(ctx context.Context, direction int) error {
+	var tracks map[string]library.Entry
+	if db := s.library(); db != "" {
+		found, err := library.Located(ctx, db)
+		if err != nil {
+			return err
+		}
+		tracks = found
+	}
+	for at := s.path; ; {
+		next, err := ui.Sibling(at, direction)
+		if err != nil || next == at {
+			return err
+		}
+		if s.queue.View.Shows(tracks[next].Archived) {
+			return s.open(ctx, next)
+		}
+		at = next
+	}
+}
+
+func (s *session) library() string {
+	db := cmp.Or(s.dbPath, s.queue.Library, library.Find(s.path))
+	if abs, err := filepath.Abs(db); db != "" && err == nil {
+		return abs
+	}
+	return db
+}
+
+func (s *session) located(ctx context.Context) (db string, track library.Entry, err error) {
+	if db = s.library(); db == "" {
+		return "", track, errNotListed
+	}
+	tracks, err := library.Located(ctx, db)
+	if err != nil {
+		return "", track, err
+	}
+	track, ok := tracks[s.path]
+	if !ok {
+		return "", track, errNotListed
+	}
+	return db, track, nil
+}
+
+func (s *session) star(ctx context.Context) error {
+	if s.path == "" {
+		return nil
+	}
+	db, track, err := s.located(ctx)
+	if err != nil {
+		return err
+	}
+	return library.SetStarred(ctx, db, []library.Entry{track}, !track.Starred)
+}
+
+// ! archive also moves on to the next track, unless it restores the track.
+func (s *session) archive(ctx context.Context) error {
+	if s.path == "" {
+		return nil
+	}
+	db, track, err := s.located(ctx)
+	if err != nil {
+		return err
+	}
+	if err := library.SetArchived(ctx, db, []library.Entry{track}, !track.Archived); err != nil || track.Archived {
+		return err
+	}
+	return s.skip(ctx)
+}
+
+// ! skip goes to the next track without starting playback that was paused.
+func (s *session) skip(ctx context.Context) error {
+	model, before := s.model, s.resume
+	s.resume = resume{paused: !s.model.Playing()}
+	err := s.step(ctx, 1)
+	if s.model == model {
+		s.resume = before
+	}
+	return err
 }
 
 func (s *session) tick(ctx context.Context) error {
@@ -234,6 +318,9 @@ type command struct {
 	From   resume
 	Seek   *float64
 	Toggle bool
+	Skip   bool
+	Show   string
+	Play   bool
 }
 
 func (s *session) clearMessage() {
@@ -247,6 +334,8 @@ func (s *session) apply(ctx context.Context, c command) error {
 	case c.Open != "":
 		s.resume, s.queue = c.From, c.Queue
 		return s.open(ctx, c.Open)
+	case c.Skip:
+		return s.skip(ctx)
 	case s.player == nil && c.Seek != nil:
 		s.resume.at = *c.Seek
 	case s.player == nil && c.Toggle:

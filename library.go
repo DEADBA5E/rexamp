@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"rex-wave/internal/library"
@@ -65,7 +66,13 @@ type browser struct {
 	table   *ui.Table
 	path    string
 	loaded  os.FileInfo
-	history []ui.Edit
+	history []change
+}
+
+// ! change is one step to undo: an edit of a playlist, or else tracks as they were before they were starred or archived.
+type change struct {
+	edit   *ui.Edit
+	tracks []library.Entry
 }
 
 func (b *browser) refresh(ctx context.Context) error {
@@ -108,7 +115,7 @@ func (b *browser) edit(ctx context.Context, edit *ui.Edit) error {
 	if err := b.save(ctx, edit); err != nil || edit == nil {
 		return err
 	}
-	b.history = append(b.history, *edit)
+	b.history = append(b.history, change{edit: edit})
 	return nil
 }
 
@@ -119,12 +126,70 @@ func (b *browser) undo(ctx context.Context) error {
 	}
 	last := b.history[len(b.history)-1]
 	b.history = b.history[:len(b.history)-1]
-	b.table.Show(last.Playlist)
-	last.Before, last.After, last.First, last.Count = last.After, last.Before, 0, 0
-	if err := b.save(ctx, &last); err != nil {
+	if last.edit == nil {
+		err := library.Restore(ctx, b.path, last.tracks)
+		b.loaded = nil
+		if err := errors.Join(err, b.refresh(ctx)); err != nil {
+			return err
+		}
+		b.table.Notice = "Undone"
+		return nil
+	}
+	b.table.Show(last.edit.Playlist)
+	if err := b.save(ctx, &ui.Edit{Playlist: last.edit.Playlist, Before: last.edit.After, After: last.edit.Before}); err != nil {
 		return err
 	}
 	b.table.Notice = "Undone"
+	return nil
+}
+
+func (b *browser) setArchived(ctx context.Context, tracks []library.Entry, archived bool) error {
+	err := library.SetArchived(ctx, b.path, tracks, archived)
+	b.loaded = nil
+	if err := errors.Join(err, b.refresh(ctx)); err != nil {
+		return err
+	}
+	playing, _, _ := b.host.playing()
+	if player := b.host.player(); archived && player != nil && slices.ContainsFunc(tracks, func(e library.Entry) bool { return e.Path == playing }) {
+		deliver(player.done, player.commands, command{Skip: true})
+	}
+	return nil
+}
+
+// ! archive restores the selected tracks if all of them are archived already.
+func (b *browser) archive(ctx context.Context) error {
+	tracks := b.table.Selected()
+	archived := slices.ContainsFunc(tracks, func(e library.Entry) bool { return !e.Archived })
+	tracks = slices.DeleteFunc(tracks, func(e library.Entry) bool { return e.Archived == archived })
+	if err := b.setArchived(ctx, tracks, archived); err != nil {
+		return err
+	}
+	b.history = append(b.history, change{tracks: tracks})
+	b.table.Notice = fmt.Sprintf("Restored %d. Press u to undo", len(tracks))
+	if archived {
+		b.table.Notice = fmt.Sprintf("Archived %d. Press u to undo, or E to see the archive", len(tracks))
+	}
+	return nil
+}
+
+// ! star removes the stars if all of the selected tracks have one.
+func (b *browser) star(ctx context.Context) error {
+	tracks := b.table.Selected()
+	starred := slices.ContainsFunc(tracks, func(e library.Entry) bool { return !e.Starred })
+	tracks = slices.DeleteFunc(tracks, func(e library.Entry) bool { return e.Starred == starred })
+	err := library.SetStarred(ctx, b.path, tracks, starred)
+	b.loaded = nil
+	if err := errors.Join(err, b.refresh(ctx)); err != nil {
+		return err
+	}
+	b.history = append(b.history, change{tracks: tracks})
+	b.table.Notice = fmt.Sprintf("Unstarred %d. Press u to undo", len(tracks))
+	if starred {
+		b.table.Notice = fmt.Sprintf("Starred %d. Press u to undo", len(tracks))
+		if len(tracks) == 1 {
+			b.table.Advance()
+		}
+	}
 	return nil
 }
 
@@ -134,9 +199,7 @@ func (b *browser) play(pick ui.Pick) error {
 		return errNoPlayer
 	}
 	c := command{Open: pick.Path, From: resume{at: pick.At}}
-	if pick.From.Playlist != "" {
-		c.Queue = library.Queue{Library: b.path, Playlist: pick.From.Playlist, Name: pick.From.Name, Number: pick.From.Number}
-	}
+	c.Queue = library.Queue{Library: b.path, Playlist: pick.From.Playlist, Name: pick.From.Name, Number: pick.From.Number, View: pick.From.View}
 	if pick.Seek {
 		c = command{Seek: &pick.At}
 	}
@@ -174,6 +237,10 @@ func (b *browser) handle(ctx context.Context, e ui.Event) (quit bool, err error)
 		return false, b.play(action.Pick)
 	case action.Edit != nil:
 		return false, b.edit(ctx, action.Edit)
+	case action.Archive:
+		return false, b.archive(ctx)
+	case action.Star:
+		return false, b.star(ctx)
 	case action.Undo:
 		return false, b.undo(ctx)
 	case action.Copy:
@@ -210,6 +277,19 @@ func (h *host) copied() []library.Entry {
 	return h.clipboard
 }
 
+// ! apply opens a playlist that was picked in a tree block.
+func (b *browser) apply(c command) error {
+	if c.Show == "" || !b.table.Show(c.Show) || !c.Play {
+		return nil
+	}
+	pick := b.table.NextLeft()
+	if pick == (ui.Pick{}) {
+		b.table.Notice = "This set is done"
+		return nil
+	}
+	return b.play(pick)
+}
+
 func (h *host) browse(ctx context.Context, bl *block, dbPath, playlist string) error {
 	b := &browser{host: h, block: bl, table: &ui.Table{}, path: dbPath}
 	defer h.carry(bl, nil, false)
@@ -230,6 +310,10 @@ func (h *host) browse(ctx context.Context, bl *block, dbPath, playlist string) e
 		if list.ID != "" {
 			now.Title = list.Name + " - " + now.Title
 		}
+		if b.table.InArchive() {
+			now.Playlist, now.Title = library.ArchiveID, library.ArchiveName+" - "+now.Title
+		}
+		bl.browsing.Store(browsing{path: b.path, list: now.Playlist, decided: list.Name == library.StarredName || b.table.InArchive()})
 		if err := bl.paint(b.table.Frame(), now); err != nil {
 			return err
 		}
@@ -238,7 +322,8 @@ func (h *host) browse(ctx context.Context, bl *block, dbPath, playlist string) e
 			return nil
 		case z := <-bl.sizes:
 			b.table.Width, b.table.Height = z.width, z.height
-		case <-bl.commands:
+		case c := <-bl.commands:
+			failed = b.apply(c)
 		case e := <-bl.events:
 			quit, err := b.handle(ctx, e)
 			if quit {

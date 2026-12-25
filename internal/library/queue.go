@@ -14,9 +14,11 @@ type Queue struct {
 	Playlist string `json:"playlist"`
 	Name     string `json:"name"`
 	Number   int    `json:"number"`
+	View     View   `json:"view,omitempty"`
 }
 
-// ! Step finds the track after or before current in the playlist as it is saved now, skipping missing files.
+// ! Step finds the track after or before current in the playlist as it is saved now. It skips missing files, and
+// ! tracks the view it was started from doesn't show.
 // ! The path is empty at either end.
 func (q Queue) Step(ctx context.Context, current string, direction int) (string, Queue, error) {
 	db, err := cdb.OpenQuick(ctx, q.Library)
@@ -24,21 +26,51 @@ func (q Queue) Step(ctx context.Context, current string, direction int) (string,
 		return "", q, fmt.Errorf("opening library: %w", err)
 	}
 	defer db.Close()
-	rows, err := cdb.New(db).ListPlaylistTrackSummaries(ctx, q.Playlist)
+	queries := cdb.New(db)
+	archived, err := members(ctx, queries, ArchiveName)
 	if err != nil {
-		return "", q, fmt.Errorf("reading playlist: %w", err)
+		return "", q, err
 	}
-	paths := make([]string, len(rows))
-	for i, r := range rows {
-		paths[i] = audioPath(q.Library, r.FilePath)
+	ids, paths, err := q.tracks(ctx, queries)
+	if err != nil {
+		return "", q, err
 	}
 	for i := q.after(paths, current, direction); i >= 0 && i < len(paths); i += direction {
+		if !q.View.Shows(archived[ids[i]]) {
+			continue
+		}
 		if info, err := os.Stat(paths[i]); err == nil && !info.IsDir() {
 			q.Number = i + 1
 			return paths[i], q, nil
 		}
 	}
 	return "", q, nil
+}
+
+// ! tracks has the same order as the list the track was started from.
+func (q Queue) tracks(ctx context.Context, queries *cdb.Queries) (ids, paths []string, err error) {
+	if q.Playlist != ArchiveID {
+		rows, err := queries.ListPlaylistTrackSummaries(ctx, q.Playlist)
+		if err != nil {
+			return nil, nil, fmt.Errorf("reading playlist: %w", err)
+		}
+		for _, r := range rows {
+			ids, paths = append(ids, r.TrackUuid), append(paths, audioPath(q.Library, r.FilePath))
+		}
+		return ids, paths, nil
+	}
+	rows, err := queries.ListTrackSummaries(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listing library: %w", err)
+	}
+	seen := map[string]bool{}
+	for _, r := range rows {
+		if r.FilePath != nil && !seen[r.TrackUuid] {
+			seen[r.TrackUuid] = true
+			ids, paths = append(ids, r.TrackUuid), append(paths, audioPath(q.Library, r.FilePath))
+		}
+	}
+	return ids, paths, nil
 }
 
 // ! after follows a track that was moved. If it was removed, its old place counts as the gap between two tracks.
