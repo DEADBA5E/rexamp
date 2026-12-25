@@ -1,0 +1,59 @@
+# rexamp
+
+A DJ music player and library browser that run as blocks in the Rex terminal.
+
+![The library browser beside the player in Rex](docs/screenshot.png)
+
+## Motivation
+
+Picking the next track means seeing its waveform, BPM and key, and hearing it. DJ apps do that in a big window of their own. rexamp does it in the terminal, next to your other work, and saves playlists in an open [CDB](https://github.com/DEADBA5E/CDB) library that other tools can read.
+
+## How it works
+
+Build it with Go, install `ffmpeg`, and play a file in any terminal:
+
+```sh
+go build -o wave .
+./wave ~/Music/track.flac
+```
+
+`./wave browse ~/Music` in another pane picks files for the running player.
+
+To use the blocks, add the plugin to Rex once:
+
+```sh
+go build -o wave .
+ln -s "$PWD/rex/wave.lua" ~/.config/rex/wave.lua
+echo 'rex.plugin({ name = "wave", module = "wave" })' >> ~/.config/rex/init.lua
+rex config reload
+```
+
+Then open the player, a library, and its folders and playlists beside it:
+
+```sh
+rex block new noah.wave.player '{"path":"/music/track.flac"}'
+rex block new noah.wave.library '{"path":"/music/library.cdb"}'
+rex block new noah.wave.tree '{"path":"/music/library.cdb"}'
+```
+
+1. **Blocks.** `rex/wave.lua` tells Rex about the three blocks. All of them talk to one background program, `wave serve`, which plays the sound.
+2. **Audio.** `ffmpeg` decodes the file, so any format it knows will play.
+3. **Waveform.** If a `.cdb` library above the file lists it, the waveform, beats, cues and phrases come from there. Otherwise the waveform is computed from the audio.
+4. **Library.** The library block lists a `.cdb` file's tracks and sorts them by BPM or key. Drag tracks between blocks to build a playlist. Changes are saved straight away.
+5. **Sets.** The sets block walks through the playlists one by one, to star or archive every track.
+
+[docs/keys.md](docs/keys.md) lists every key. The player block also has the methods `open`, `seek`, `toggle` and `status`:
+
+```sh
+rex block call -b BLOCK open '{"path":"/music/other.flac","paused":true}'
+```
+
+Tested on Rex `1.1.0-preview.4`; its Lua plugin API is not documented yet. A library from an older CDB version is refused with a message.
+
+## Development
+
+```sh
+go test ./...
+go build -o wave .
+pkill -f 'wave serve'   # then press a key in a pane to load the new build
+```

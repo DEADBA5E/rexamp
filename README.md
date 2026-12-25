@@ -1,59 +1,20 @@
 # rexamp
 
-A DJ music player and library browser that run as blocks in the Rex terminal.
+Music apps that run as blocks in the [Rex](https://www.superlogical.com/rex) terminal. These are demos, so expect rough edges.
 
-![The library browser beside the player in Rex](docs/screenshot.png)
+| Project | What it does |
+| --- | --- |
+| [player](player) | A DJ music player and library browser with waveforms, BPM, key, playlists, stars and an archive |
+| [tracker](tracker) | A ProTracker-style music tracker that edits `.mod` files and also plays `.s3m` files |
 
-## Motivation
+![The library browser beside the player in Rex](player/docs/screenshot.png)
 
-Picking the next track means seeing its waveform, BPM and key, and hearing it. DJ apps do that in a big window of their own. rexamp does it in the terminal, next to your other work, and saves playlists in an open [CDB](https://github.com/DEADBA5E/CDB) library that other tools can read.
+## Layout
 
-## How it works
+Each project is a separate Go program in its own folder, with its own `go.mod`, README and list of keys. Run its commands from that folder. They share no code, so one can change without breaking the other.
 
-Build it with Go, install `ffmpeg`, and play a file in any terminal:
+Both work the same way. A Lua file in `rex/` tells Rex about the blocks. The blocks talk to one background program, which draws them and plays the sound. To start a new project, copy that shape.
 
-```sh
-go build -o wave .
-./wave ~/Music/track.flac
-```
+## Licence
 
-`./wave browse ~/Music` in another pane picks files for the running player.
-
-To use the blocks, add the plugin to Rex once:
-
-```sh
-go build -o wave .
-ln -s "$PWD/rex/wave.lua" ~/.config/rex/wave.lua
-echo 'rex.plugin({ name = "wave", module = "wave" })' >> ~/.config/rex/init.lua
-rex config reload
-```
-
-Then open the player, a library, and its folders and playlists beside it:
-
-```sh
-rex block new noah.wave.player '{"path":"/music/track.flac"}'
-rex block new noah.wave.library '{"path":"/music/library.cdb"}'
-rex block new noah.wave.tree '{"path":"/music/library.cdb"}'
-```
-
-1. **Blocks.** `rex/wave.lua` tells Rex about the three blocks. All of them talk to one background program, `wave serve`, which plays the sound.
-2. **Audio.** `ffmpeg` decodes the file, so any format it knows will play.
-3. **Waveform.** If a `.cdb` library above the file lists it, the waveform, beats, cues and phrases come from there. Otherwise the waveform is computed from the audio.
-4. **Library.** The library block lists a `.cdb` file's tracks and sorts them by BPM or key. Drag tracks between blocks to build a playlist. Changes are saved straight away.
-5. **Sets.** The sets block walks through the playlists one by one, to star or archive every track.
-
-[docs/keys.md](docs/keys.md) lists every key. The player block also has the methods `open`, `seek`, `toggle` and `status`:
-
-```sh
-rex block call -b BLOCK open '{"path":"/music/other.flac","paused":true}'
-```
-
-Tested on Rex `1.1.0-preview.4`; its Lua plugin API is not documented yet. A library from an older CDB version is refused with a message.
-
-## Development
-
-```sh
-go test ./...
-go build -o wave .
-pkill -f 'wave serve'   # then press a key in a pane to load the new build
-```
+[MIT](LICENSE). The tracker's players are ports of BSD-licensed code, as its README explains.
