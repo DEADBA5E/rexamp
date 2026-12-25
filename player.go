@@ -39,7 +39,7 @@ func loadTrack(ctx context.Context, path, dbPath string) (*library.Track, error)
 	return track, err
 }
 
-var errNotListed = errors.New("no library lists this track, so it can't be archived")
+var errNotListed = errors.New("no library lists this track, so it can't be starred or archived")
 
 type decoded struct {
 	path   string
@@ -156,6 +156,8 @@ func (s *session) handle(ctx context.Context, e ui.Event) (quit bool, err error)
 			return false, s.step(ctx, -1)
 		case 'e':
 			return false, s.archive(ctx)
+		case 's':
+			return false, s.star(ctx)
 		}
 	}
 	return s.model.Handle(e)
@@ -203,22 +205,40 @@ func (s *session) library() string {
 	return db
 }
 
+func (s *session) located(ctx context.Context) (db string, track library.Entry, err error) {
+	if db = s.library(); db == "" {
+		return "", track, errNotListed
+	}
+	tracks, err := library.Located(ctx, db)
+	if err != nil {
+		return "", track, err
+	}
+	track, ok := tracks[s.path]
+	if !ok {
+		return "", track, errNotListed
+	}
+	return db, track, nil
+}
+
+func (s *session) star(ctx context.Context) error {
+	if s.path == "" {
+		return nil
+	}
+	db, track, err := s.located(ctx)
+	if err != nil {
+		return err
+	}
+	return library.SetStarred(ctx, db, []library.Entry{track}, !track.Starred)
+}
+
 // ! archive also moves on to the next track, unless it restores the track.
 func (s *session) archive(ctx context.Context) error {
 	if s.path == "" {
 		return nil
 	}
-	db := s.library()
-	if db == "" {
-		return errNotListed
-	}
-	tracks, err := library.Located(ctx, db)
+	db, track, err := s.located(ctx)
 	if err != nil {
 		return err
-	}
-	track, ok := tracks[s.path]
-	if !ok {
-		return errNotListed
 	}
 	if err := library.SetArchived(ctx, db, []library.Entry{track}, !track.Archived); err != nil || track.Archived {
 		return err
@@ -299,6 +319,8 @@ type command struct {
 	Seek   *float64
 	Toggle bool
 	Skip   bool
+	Show   string
+	Play   bool
 }
 
 func (s *session) clearMessage() {

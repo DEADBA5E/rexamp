@@ -25,6 +25,7 @@ type hostMessage struct {
 	Block    string        `json:"block"`
 	Close    bool          `json:"close"`
 	Library  *string       `json:"library"`
+	Tree     bool          `json:"tree"`
 	Playlist string        `json:"playlist"`
 	At       float64       `json:"at"`
 	Paused   bool          `json:"paused"`
@@ -72,6 +73,8 @@ type block struct {
 	status   status
 	at       atomic.Value
 	paused   atomic.Bool
+	browsing atomic.Value
+	used     int // ! guarded by the host, like count
 }
 
 func (b *block) Events() <-chan ui.Event  { return b.events }
@@ -174,6 +177,7 @@ type host struct {
 	mu        sync.Mutex
 	blocks    map[string]*block
 	active    *block
+	count     int
 	carried   *carried
 	clipboard []library.Entry
 }
@@ -190,6 +194,10 @@ func (h *host) receive(ctx context.Context, m hostMessage) {
 	}
 	if b == nil {
 		b = h.start(ctx, m)
+	}
+	if m.Key != "" || m.Mouse == "press" {
+		h.count++
+		b.used = h.count
 	}
 	if b.session != nil && (h.active == nil || m.Open != "" || m.Key != "" || m.Mouse != "") {
 		h.active = b
@@ -210,6 +218,9 @@ func (h *host) start(ctx context.Context, m hostMessage) *block {
 	if m.Library == nil {
 		b.session = newSession(h.dbPath, h.output)
 		run = func() error { return h.play(ctx, b) }
+	}
+	if m.Tree {
+		run = func() error { return h.browseTree(ctx, b, *m.Library) }
 	}
 	h.blocks[id] = b
 	go b.pump()

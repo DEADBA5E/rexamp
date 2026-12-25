@@ -28,17 +28,19 @@ echo 'rex.plugin({ name = "wave", module = "wave" })' >> ~/.config/rex/init.lua
 rex config reload
 ```
 
-Then open the player, and a library beside it:
+Then open the player, a library, and its folders and playlists beside it:
 
 ```sh
 rex block new noah.wave.player '{"path":"/music/track.flac"}'
 rex block new noah.wave.library '{"path":"/music/library.cdb"}'
+rex block new noah.wave.tree '{"path":"/music/library.cdb"}'
 ```
 
-1. **Blocks.** `rex/wave.lua` tells Rex about the two blocks. All of them talk to one background program, `wave serve`, which plays the sound.
+1. **Blocks.** `rex/wave.lua` tells Rex about the three blocks. All of them talk to one background program, `wave serve`, which plays the sound.
 2. **Audio.** `ffmpeg` decodes the file, so any format it knows will play.
 3. **Waveform.** If a `.cdb` library above the file lists it, the waveform, beats, cues and phrases come from there. Otherwise the waveform is computed from the audio.
 4. **Library.** The library block lists a `.cdb` file's tracks and sorts them by BPM or key. Drag tracks between blocks to build a playlist. Changes are saved straight away.
+5. **Sets.** The sets block walks through the playlists one by one, to star or archive every track.
 
 [docs/keys.md](docs/keys.md) lists every key. The player block also has the methods `open`, `seek`, `toggle` and `status`:
 

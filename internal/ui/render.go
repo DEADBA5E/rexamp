@@ -123,7 +123,9 @@ func (m *Model) header(row []cell) {
 	}
 	put(row, 0, title, white)
 	if m.Playlist != "" {
-		info = strings.TrimSpace(m.Playlist + "  " + info)
+		// ! A long playlist name gives way to the title.
+		room := max(12, len(row)-len([]rune(title))-len([]rune(info))-6)
+		info = strings.TrimSpace(fit(m.Playlist, room) + "  " + info)
 	}
 	if n := len([]rune(info)); n > 0 && n+2 < len(row) {
 		put(row, len(row)-n-2, "  "+info, gray)
@@ -186,7 +188,7 @@ func (m *Model) footer(row []cell, pos, total float64) {
 	}
 	put(row, x, now, white)
 	end := clock(total)
-	help := "space  ←/→ 5s  ⇧ 30s  0-9  [ ] cue  n/p track  e archive  scroll zoom  q"
+	help := "space  ←/→ 5s  ⇧ 30s  0-9  [ ] cue  n/p track  s star  e archive  scroll zoom  q"
 	if at := (len(row) - len([]rune(help))) / 2; at > x+len(now)+2 {
 		put(row, at, help, faint)
 	}

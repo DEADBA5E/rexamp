@@ -26,6 +26,7 @@ const (
 	keyEscape = 27
 	tableTop  = 2
 	dropping  = color(0x1f6f43)
+	star      = color(0xffc53d)
 
 	overviewColumn = 1
 )
@@ -68,6 +69,7 @@ type Action struct {
 	Undo, Quit  bool
 	Toggle      bool
 	Archive     bool
+	Star        bool
 }
 
 type tableRow struct {
@@ -149,10 +151,37 @@ func (t *Table) Show(playlist string) bool {
 	if i < 0 {
 		return false
 	}
-	t.sort, t.descending = ByOrder, false
+	t.sort, t.descending, t.filter = ByOrder, false, ""
 	t.pick(i)
 	return true
 }
+
+// ! NextLeft picks the first track that is still to be starred or archived.
+func (t *Table) NextLeft() Pick {
+	i := slices.IndexFunc(t.shown, func(r tableRow) bool { return !r.Reviewed() })
+	if i < 0 {
+		return Pick{}
+	}
+	t.cursor = i
+	return Pick{Path: t.shown[i].Path, From: t.place(t.shown[i])}
+}
+
+// ! nextSet opens the next playlist in a folder that has tracks left.
+func (t *Table) nextSet() Pick {
+	for i := range t.lists {
+		p := t.lists[(t.list+1+i)%len(t.lists)]
+		if p.Folder != "" && p.Left() > 0 {
+			t.view = library.Current
+			t.Show(p.ID)
+			return t.NextLeft()
+		}
+	}
+	t.Notice = "Nothing left: every set is done"
+	return Pick{}
+}
+
+// ! Advance moves on after a single track was starred.
+func (t *Table) Advance() { t.move(1) }
 
 func (t *Table) Select(first, count int) {
 	t.marked = nil
@@ -488,9 +517,9 @@ func (t *Table) press(e Event) Pick {
 	t.letGo()
 	switch at := t.offset + e.Y - tableTop; {
 	case e.Y == 0:
-		for i, tab := range t.tabs() {
+		for _, tab := range t.tabs() {
 			if e.X >= tab.x && e.X < tab.x+tab.width {
-				t.pick(i)
+				t.pick(tab.list)
 			}
 		}
 	case e.Y == 1:
@@ -606,7 +635,11 @@ func (t *Table) key(r rune) (action Action, err error) {
 			action.Pick = Pick{Path: t.shown[t.cursor].Path, From: t.place(t.shown[t.cursor])}
 		}
 	case r == keyTab && len(t.lists) > 0:
-		t.pick((t.list + 1) % len(t.lists))
+		next := (t.list + 1) % len(t.lists)
+		for t.lists[next].Folder != "" {
+			next = (next + 1) % len(t.lists)
+		}
+		t.pick(next)
 	case t.prompt == findPrompt && r == keyBackspace:
 		if text := []rune(t.filter); len(text) > 0 {
 			t.search(string(text[:len(text)-1]))
@@ -663,6 +696,10 @@ func (t *Table) command(r rune) (action Action, err error) {
 		action.Paste = true
 	case 'e':
 		action.Archive = len(t.selection()) > 0
+	case 's':
+		action.Star = len(t.selection()) > 0
+	case '.':
+		action.Pick = t.nextSet()
 	case 'E':
 		t.view = (t.view + 1) % 3
 		t.refreshInPlace()
@@ -690,10 +727,19 @@ func (t *Table) playingTrack() string {
 	return t.playingID
 }
 
-func (t *Table) tabs() []tableColumn {
-	var tabs []tableColumn
+type tab struct {
+	tableColumn
+	list int
+}
+
+// ! tabs leaves out playlists in folders, which the tree block is for, except the open one.
+func (t *Table) tabs() []tab {
+	var tabs []tab
 	x := 2
 	for i, p := range t.lists {
+		if p.Folder != "" && i != t.list {
+			continue
+		}
 		shown, archived := 0, 0
 		for _, e := range p.Entries {
 			if t.view.Shows(e.Archived) {
@@ -703,15 +749,24 @@ func (t *Table) tabs() []tableColumn {
 				archived++
 			}
 		}
-		name := fmt.Sprintf("%s %d", p.Name, shown)
+		name := fmt.Sprintf("%s %d", fit(p.Name, 40), shown)
 		switch {
 		case t.view == library.Archived:
 			name += " archived"
-		case i == t.list && archived > 0:
-			name += fmt.Sprintf(" (%d archived)", archived)
+		case i == t.list:
+			var notes []string
+			if p.Folder != "" {
+				notes = append(notes, fmt.Sprintf("%d left", p.Left()))
+			}
+			if archived > 0 {
+				notes = append(notes, fmt.Sprintf("%d archived", archived))
+			}
+			if len(notes) > 0 {
+				name += " (" + strings.Join(notes, ", ") + ")"
+			}
 		}
 		width := len([]rune(name))
-		tabs = append(tabs, tableColumn{name: name, x: x, width: width})
+		tabs = append(tabs, tab{tableColumn{name: name, x: x, width: width}, i})
 		x += width + 3
 	}
 	return tabs
@@ -746,9 +801,9 @@ func (t *Table) Frame() Frame {
 	t.offset = max(0, min(t.offset, t.cursor, len(t.shown)-t.rows()))
 	t.offset = max(t.offset, t.cursor-t.rows()+1)
 
-	for i, tab := range t.tabs() {
+	for _, tab := range t.tabs() {
 		tint := gray
-		if i == t.list {
+		if tab.list == t.list {
 			tint = folder
 		}
 		put(rows[0], tab.x, tab.name, tint)
@@ -776,6 +831,9 @@ func (t *Table) Frame() Frame {
 				mark = "▮"
 			}
 			put(row, 0, mark, green)
+		}
+		if e.Starred {
+			put(row, 1, "★", star)
 		}
 		bpm := "-"
 		if e.BPM > 0 {
@@ -845,7 +903,7 @@ func (t *Table) footer() (string, color) {
 	case t.view == library.Everything:
 		return "Archived tracks too  ↵ play  space pause  e archive or restore  E hide archived", white
 	case t.Playlist().ID == "":
-		return "↵ play  space pause  e archive  E view  b k t a d o sort  / find  ⇥ playlist  x mark  y copy  n new playlist  q", faint
+		return "↵ play  space pause  s star  e archive  E view  b k t a d o sort  / find  ⇥ playlist  x mark  y copy  n new playlist  q", faint
 	}
-	return "↵ play  space pause  e archive  E view  ⇧↑↓ move  x mark  y copy  v paste  ⌫ remove  u undo  w open beside  n new", faint
+	return "↵ play  space pause  s star  e archive  . next set  E view  ⇧↑↓ move  x mark  y copy  v paste  ⌫ remove  u undo  w open beside  n new", faint
 }

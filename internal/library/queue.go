@@ -27,7 +27,7 @@ func (q Queue) Step(ctx context.Context, current string, direction int) (string,
 	}
 	defer db.Close()
 	queries := cdb.New(db)
-	archived, err := archivedTracks(ctx, queries)
+	archived, err := members(ctx, queries, ArchiveName)
 	if err != nil {
 		return "", q, err
 	}
