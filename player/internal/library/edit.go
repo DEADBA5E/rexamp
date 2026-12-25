@@ -35,6 +35,9 @@ func NewPlaylist(ctx context.Context, dbPath, name string) (id string, err error
 	if name = strings.TrimSpace(name); name == "" {
 		return "", errors.New("a playlist needs a name")
 	}
+	if strings.EqualFold(name, ArchiveName) {
+		return "", fmt.Errorf("%s is where archived tracks go: pick another name", ArchiveName)
+	}
 	db, err := cdb.OpenQuickWrite(ctx, dbPath)
 	if err != nil {
 		return "", fmt.Errorf("opening library: %w", err)

@@ -4,7 +4,7 @@ Music apps that run as blocks in the [Rex](https://www.superlogical.com/rex) ter
 
 | Project | What it does |
 | --- | --- |
-| [player](player) | A DJ music player and library browser with waveforms, BPM, key and playlists |
+| [player](player) | A DJ music player and library browser with waveforms, BPM, key, playlists, stars and an archive |
 | [tracker](tracker) | A ProTracker-style music tracker that edits `.mod` files and also plays `.s3m` files |
 
 ![The library browser beside the player in Rex](player/docs/screenshot.png)

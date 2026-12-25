@@ -78,6 +78,33 @@ func TestTable(t *testing.T) {
 	}
 }
 
+func TestTableSpace(t *testing.T) {
+	tests := []struct {
+		name, playing string
+		events        []Event
+		want          Action
+	}{
+		{"nothing open plays the selection", "", keys(" "), Action{Pick: Pick{Path: "/b"}}},
+		{"pauses instead of restarting", "/b", keys(" "), Action{Toggle: true}},
+		{"pauses with another track selected", "/b", append([]Event{{Kind: Down}}, keys(" ")...), Action{Toggle: true}},
+		{"types a space in a search", "/b", keys("/a "), Action{}},
+		{"enter still plays", "/b", keys("\r"), Action{Pick: Pick{Path: "/b"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			table := newTable()
+			table.Playing = tt.playing
+			var got Action
+			for _, e := range tt.events {
+				got = table.Handle(e)
+			}
+			if got != tt.want {
+				t.Errorf("action = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestTableOverview(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -178,6 +205,94 @@ func TestTableEdit(t *testing.T) {
 			}
 			if got != tt.want || first != tt.first || table.Message != message {
 				t.Errorf("after %q first %d message %q, want %q %d %q", got, first, table.Message, tt.want, tt.first, message)
+			}
+		})
+	}
+}
+
+func TestTableArchive(t *testing.T) {
+	at := func(kind Kind, y int) Event { return Event{Kind: kind, X: 50, Y: y} }
+	shift := func(kind Kind) Event { return Event{Kind: kind, Shift: true} }
+	drag := func(from, to int) []Event { return []Event{at(Press, from), at(Drag, to), at(Release, to)} }
+	// The playlist is d a b c, and a is archived.
+	tests := []struct {
+		name    string
+		events  []Event
+		shown   string
+		after   string
+		message error
+	}{
+		{"hidden", nil, "dbc", "", nil},
+		{"only archived", keys("E"), "a", "", nil},
+		{"everything", keys("EE"), "dabc", "", nil},
+		{"back again", keys("EEE"), "dbc", "", nil},
+		{"drag down past a hidden track", drag(2, 3), "dbc", "abdc", nil},
+		{"drag to the end", drag(2, 4), "dbc", "abcd", nil},
+		{"drag up", drag(4, 2), "dbc", "cdab", nil},
+		{"drag up below a hidden track", drag(4, 3), "dbc", "dacb", nil},
+		{"shift down", []Event{shift(Down)}, "dbc", "abdc", nil},
+		{"shift up past a hidden track", []Event{{Kind: Down}, shift(Up)}, "dbc", "bdac", nil},
+		{"shift down at the end", []Event{{Kind: Down}, {Kind: Down}, shift(Down)}, "dbc", "", nil},
+		{"remove keeps hidden tracks", []Event{{Kind: Down}, {Kind: Rune, Rune: keyBackspace}}, "dbc", "dac", nil},
+		{"the archive can't be reordered", append(keys("E"), shift(Down)), "a", "", errArchive},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			table := newTable()
+			all := table.lists[0].Entries
+			a, b, c, d := all[0], all[1], all[2], all[3]
+			a.Archived = true
+			table.Load([]library.Playlist{{Name: "All"}, {ID: "set", Catalog: "cat", Name: "Set", Entries: []library.Entry{d, a, b, c}}})
+			table.Show("Set")
+			table.Select(0, 1)
+			var edit *Edit
+			for _, e := range tt.events {
+				table.Frame()
+				edit = table.Handle(e).Edit
+			}
+			shown, after, message := "", "", ""
+			for _, r := range table.shown {
+				shown += r.ID
+			}
+			if edit != nil {
+				after = strings.Join(edit.After, "")
+			}
+			if tt.message != nil {
+				message = tt.message.Error()
+			}
+			if shown != tt.shown || after != tt.after || table.Message != message {
+				t.Errorf("shown %q after %q message %q, want %q %q %q", shown, after, table.Message, tt.shown, tt.after, message)
+			}
+		})
+	}
+}
+
+func TestTableArchiveSelectsTheNextTrack(t *testing.T) {
+	for _, tt := range []struct {
+		name, sort, archive, from, want string
+	}{
+		{"next", "o", "b", "b", "c"},
+		{"last", "o", "d", "d", "c"},
+		{"several", "o", "ab", "b", "c"},
+		{"another track", "o", "a", "c", "c"},
+		{"sorted by title", "t", "b", "b", "d"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			table := newTable()
+			table.Handle(keys(tt.sort)[0])
+			for table.shown[table.cursor].ID != tt.from {
+				before := table.cursor
+				if table.move(1); table.cursor == before {
+					table.cursor = 0
+				}
+			}
+			entries := append([]library.Entry(nil), table.lists[0].Entries...)
+			for i := range entries {
+				entries[i].Archived = strings.Contains(tt.archive, entries[i].ID)
+			}
+			table.Load([]library.Playlist{{Name: "All", Entries: entries}})
+			if got := table.shown[table.cursor].ID; got != tt.want {
+				t.Errorf("selected %q, want %q", got, tt.want)
 			}
 		})
 	}

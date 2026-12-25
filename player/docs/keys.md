@@ -10,7 +10,10 @@
 | 0-9 | Jump to 0-90% |
 | [ / ] | Previous / next cue |
 | n / p | Next / previous track of the playlist it was started from, or file in the folder |
-| Space | Pause or play |
+| Space, or click Play / Pause | Pause or play, also while a track is loading |
+| Click ◀◀ / ▶▶ | Previous / next track |
+| s | Star the playing track, or remove its star |
+| e | Archive the playing track and go to the next one, or restore it if it is archived |
 | q | Quit |
 
 ## Library
@@ -18,11 +21,50 @@
 | Key | Action |
 | --- | --- |
 | b, k, t, a, d, o | Sort by BPM, key, title, artist, time or playlist order (#); again reverses |
+| Enter, click a track | Play it from the start |
+| Space | Pause or play the player; plays the selected track if none is open |
 | Click or drag a waveform | Play from there, or seek the playing track |
 | Up / Down | Move; hold to repeat |
 | / , Escape | Search, clear |
 | Tab | Next playlist |
 | Left / Right | Page up / down |
+
+## Sets
+
+The sets block lists the folders and playlists of a library, and `Archive`, which has every archived track. The columns count the tracks left to star or archive, the starred and the archived ones. `✓` means none are left. A folder counts a track once, even if several of its sets have it.
+
+The block remembers which folders are closed until you close the block itself.
+
+| Input | Action |
+| --- | --- |
+| Up / Down, click | Show the playlist in the library block |
+| Enter | Play its first track that is neither starred nor archived |
+| . | Go to the next playlist with tracks left and play it. Also works in the library |
+| Left / Right, click a folder | Close or open a folder |
+| s, e, Space, n, p | Star, archive, pause, next and previous, for the playing track |
+
+It controls the library block used last. A block that shows `Starred` or `Archive` is left alone while there is another one. Playlists in folders have no tab in the library, except the open one.
+
+## Stars
+
+| Key | Action |
+| --- | --- |
+| s | Star the selected or marked tracks, or remove their stars if all have one |
+| u | Undo |
+
+Starred tracks stay in their lists with a ★. They are also in a playlist called `Starred`, which you can reorder. Archiving a track removes its star, and starring an archived track restores it.
+
+## Archive
+
+Archive the tracks you don't want. They disappear from every list, and playback skips them.
+
+| Key | Action |
+| --- | --- |
+| e | Archive the selected or marked tracks, or restore them if they are archived |
+| Shift+E | Show only archived tracks, then everything, then hide them again |
+| u | Undo |
+
+Tracks stay in their playlists while archived, and no file is deleted. Tabs show how many are hidden. The archive is a playlist called `Archive` in the `.cdb` library, so other tools can read it.
 
 ## Playlists
 

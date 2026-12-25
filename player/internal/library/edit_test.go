@@ -92,7 +92,7 @@ func TestNewPlaylist(t *testing.T) {
 	tests := []struct {
 		name  string
 		fails bool
-	}{{"NYE", false}, {" nye ", true}, {"  ", true}, {"Other", false}}
+	}{{"NYE", false}, {" nye ", true}, {"  ", true}, {"archive", true}, {"Other", false}}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if _, err := NewPlaylist(t.Context(), path, tt.name); (err != nil) != tt.fails {

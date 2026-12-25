@@ -25,6 +25,8 @@ type hostMessage struct {
 	Block    string        `json:"block"`
 	Close    bool          `json:"close"`
 	Library  *string       `json:"library"`
+	Tree     bool          `json:"tree"`
+	Folded   string        `json:"folded"`
 	Playlist string        `json:"playlist"`
 	At       float64       `json:"at"`
 	Paused   bool          `json:"paused"`
@@ -47,6 +49,7 @@ type status struct {
 	Position float64       `json:"position"`
 	Playing  bool          `json:"playing"`
 	Queue    library.Queue `json:"queue"`
+	Folded   string        `json:"folded"`
 }
 
 type blockMessage struct {
@@ -71,6 +74,9 @@ type block struct {
 	shown    [][]ui.Run
 	status   status
 	at       atomic.Value
+	paused   atomic.Bool
+	browsing atomic.Value
+	used     int // ! guarded by the host, like count
 }
 
 func (b *block) Events() <-chan ui.Event  { return b.events }
@@ -118,17 +124,18 @@ func (b *block) receive(m hostMessage) {
 }
 
 func (b *block) Show(s *session) error {
-	now := status{Path: s.path, Title: s.model.Track.Title, Queue: s.queue}
+	now := status{Path: s.path, Title: s.model.Track.Title, Queue: s.queue, Playing: s.model.Playing()}
 	if s.player != nil {
-		now.Position, now.Playing = math.Floor(s.player.Position()), s.player.Playing()
+		now.Position = math.Floor(s.player.Position())
 	} else {
-		now.Position, now.Playing = math.Floor(s.resume.at), s.path != "" && !s.resume.paused
+		now.Position = math.Floor(s.resume.at)
 	}
 	exact := now.Position
 	if s.player != nil {
 		exact = s.player.Position()
 	}
 	b.at.Store(exact)
+	b.paused.Store(!now.Playing)
 	return b.paint(s.model.Frame(), now)
 }
 
@@ -172,6 +179,7 @@ type host struct {
 	mu        sync.Mutex
 	blocks    map[string]*block
 	active    *block
+	count     int
 	carried   *carried
 	clipboard []library.Entry
 }
@@ -188,6 +196,10 @@ func (h *host) receive(ctx context.Context, m hostMessage) {
 	}
 	if b == nil {
 		b = h.start(ctx, m)
+	}
+	if m.Key != "" || m.Mouse == "press" {
+		h.count++
+		b.used = h.count
 	}
 	if b.session != nil && (h.active == nil || m.Open != "" || m.Key != "" || m.Mouse != "") {
 		h.active = b
@@ -208,6 +220,9 @@ func (h *host) start(ctx context.Context, m hostMessage) *block {
 	if m.Library == nil {
 		b.session = newSession(h.dbPath, h.output)
 		run = func() error { return h.play(ctx, b) }
+	}
+	if m.Tree {
+		run = func() error { return h.browseTree(ctx, b, *m.Library, m.Folded) }
 	}
 	h.blocks[id] = b
 	go b.pump()
@@ -249,13 +264,13 @@ func (h *host) player() *block {
 	return h.active
 }
 
-func (h *host) playing() (path string, position float64) {
+func (h *host) playing() (path string, position float64, paused bool) {
 	b := h.player()
 	if b == nil {
-		return "", 0
+		return "", 0, false
 	}
 	position, _ = b.at.Load().(float64)
-	return b.session.playing.Load().(string), position
+	return b.session.playing.Load().(string), position, b.paused.Load()
 }
 
 func (h *host) fromBrowser(path string) string {

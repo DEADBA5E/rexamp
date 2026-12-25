@@ -17,16 +17,26 @@ type Transport interface {
 const minSpan = 4
 
 type Model struct {
-	Track         *library.Track
-	Transport     Transport
-	Message       string
-	Playlist      string
-	Width, Height int
-	zoom          int
-	dragging      bool
-	dragStart     float64
-	dragOverview  bool
-	gains         map[float64]float64
+	Track     *library.Track
+	Transport Transport
+	Message   string
+	Playlist  string
+	// ! Loading and Paused describe a track that has no Transport yet.
+	Loading, Paused bool
+	Width, Height   int
+	zoom            int
+	dragging        bool
+	dragStart       float64
+	dragOverview    bool
+	gains           map[float64]float64
+}
+
+// ! Playing is also true for a track that will play as soon as it has loaded.
+func (m *Model) Playing() bool {
+	if m.Transport == nil {
+		return m.Loading && !m.Paused
+	}
+	return m.Transport.Playing()
 }
 
 func (m *Model) duration() float64 {
@@ -110,6 +120,9 @@ func (m *Model) Handle(e Event) (quit bool, err error) {
 		m.zoomBy(-1)
 	case Press:
 		l := m.layout()
+		if e.Y <= 0 || e.Y >= l.footer {
+			return false, nil
+		}
 		m.dragOverview = e.Y >= l.overview && e.Y < l.overview+l.overviewRows
 		start, _ := m.window()
 		m.dragStart, m.dragging = start, true
@@ -138,8 +151,6 @@ func (m *Model) key(r rune) (quit bool, err error) {
 	switch {
 	case r == 'q' || r == 3:
 		return true, nil
-	case r == ' ' && m.Transport != nil:
-		return false, m.Transport.Toggle()
 	case r >= '0' && r <= '9':
 		return false, m.seek(float64(r-'0') / 10 * m.duration())
 	case r == '+' || r == '=':
