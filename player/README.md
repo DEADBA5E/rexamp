@@ -19,6 +19,8 @@ go build -o wave .
 
 `./wave browse ~/Music` in another pane picks files for the running player.
 
+`./wave open ~/Music/track.flac` or `./wave open ~/Music/library.cdb` in a Rex terminal opens the blocks in a new tab: the player beside the library and its sets for a track, or the library beside the sets for a `.cdb` file.
+
 To use the blocks, add the plugin to Rex once:
 
 ```sh
