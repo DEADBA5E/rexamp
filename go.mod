@@ -5,7 +5,7 @@ go 1.28
 toolchain go1.28rc1
 
 require (
-	github.com/DEADBA5E/CDB v0.3.0
+	github.com/DEADBA5E/CDB v0.3.1-0.20261225004656-4181681ac8ef
 	github.com/ebitengine/oto/v3 v3.5.1
 	golang.org/x/term v0.49.0
 )
