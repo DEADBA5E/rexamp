@@ -18,7 +18,8 @@ type browsing struct {
 	starred    bool
 }
 
-// ! list finds the library block a tree controls: the one used last, but not one that shows the starred tracks.
+// ! list finds the library block a tree controls: the one used last. One that shows the starred tracks is only used
+// ! when there is no other.
 func (h *host) list(path string) (*block, browsing) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -26,14 +27,26 @@ func (h *host) list(path string) (*block, browsing) {
 	var shows browsing
 	for _, b := range h.blocks {
 		now, ok := b.browsing.Load().(browsing)
-		if !ok || now.starred || path != "" && now.path != path {
+		if !ok || path != "" && now.path != path {
 			continue
 		}
-		if found == nil || b.used > found.used {
+		if found == nil || shows.starred && !now.starred || shows.starred == now.starred && b.used > found.used {
 			found, shows = b, now
 		}
 	}
 	return found, shows
+}
+
+// ! stars finds a library block that shows the given playlist of starred tracks.
+func (h *host) stars(path, playlist string) *block {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, b := range h.blocks {
+		if now, ok := b.browsing.Load().(browsing); ok && now == (browsing{path: path, list: playlist, starred: true}) {
+			return b
+		}
+	}
+	return nil
 }
 
 type treeBrowser struct {
@@ -110,6 +123,13 @@ func (b *treeBrowser) handle(e ui.Event) (quit bool, err error) {
 				return false, nil
 			}
 			return false, b.block.send(blockMessage{Block: b.block.id, Split: action.Show})
+		}
+		// ! The starred tracks may have a block of their own. Then the list keeps showing its set.
+		if stars := b.host.stars(b.path, action.Show); stars != nil && stars != list {
+			if action.Play {
+				deliver(stars.done, stars.commands, command{Show: action.Show, Play: true})
+			}
+			return false, nil
 		}
 		b.wanted, b.asked = action.Show, time.Now()
 		deliver(list.done, list.commands, command{Show: action.Show, Play: action.Play})

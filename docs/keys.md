@@ -41,7 +41,7 @@ The sets block lists the folders and playlists of a library, with the tracks lef
 | Left / Right, click a folder | Close or open a folder |
 | s, e, Space, n, p | Star, archive, pause, next and previous, for the playing track |
 
-It controls the library block used last, but never one that shows `Starred`. Playlists in folders have no tab in the library, except the open one.
+It controls the library block used last. A block that shows `Starred` is left alone while there is another one. Playlists in folders have no tab in the library, except the open one.
 
 ## Stars
 

@@ -156,9 +156,10 @@ func (t *Table) Show(playlist string) bool {
 	return true
 }
 
-// ! NextLeft picks the first track that is still to be starred or archived.
+// ! NextLeft picks the first track that is still to be starred or archived, or the first of the starred ones.
 func (t *Table) NextLeft() Pick {
-	i := slices.IndexFunc(t.shown, func(r tableRow) bool { return !r.Reviewed() })
+	starred := t.Playlist().Name == library.StarredName
+	i := slices.IndexFunc(t.shown, func(r tableRow) bool { return starred || !r.Reviewed() })
 	if i < 0 {
 		return Pick{}
 	}
