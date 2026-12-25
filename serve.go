@@ -71,6 +71,7 @@ type block struct {
 	shown    [][]ui.Run
 	status   status
 	at       atomic.Value
+	paused   atomic.Bool
 }
 
 func (b *block) Events() <-chan ui.Event  { return b.events }
@@ -118,17 +119,18 @@ func (b *block) receive(m hostMessage) {
 }
 
 func (b *block) Show(s *session) error {
-	now := status{Path: s.path, Title: s.model.Track.Title, Queue: s.queue}
+	now := status{Path: s.path, Title: s.model.Track.Title, Queue: s.queue, Playing: s.model.Playing()}
 	if s.player != nil {
-		now.Position, now.Playing = math.Floor(s.player.Position()), s.player.Playing()
+		now.Position = math.Floor(s.player.Position())
 	} else {
-		now.Position, now.Playing = math.Floor(s.resume.at), s.path != "" && !s.resume.paused
+		now.Position = math.Floor(s.resume.at)
 	}
 	exact := now.Position
 	if s.player != nil {
 		exact = s.player.Position()
 	}
 	b.at.Store(exact)
+	b.paused.Store(!now.Playing)
 	return b.paint(s.model.Frame(), now)
 }
 
@@ -249,13 +251,13 @@ func (h *host) player() *block {
 	return h.active
 }
 
-func (h *host) playing() (path string, position float64) {
+func (h *host) playing() (path string, position float64, paused bool) {
 	b := h.player()
 	if b == nil {
-		return "", 0
+		return "", 0, false
 	}
 	position, _ = b.at.Load().(float64)
-	return b.session.playing.Load().(string), position
+	return b.session.playing.Load().(string), position, b.paused.Load()
 }
 
 func (h *host) fromBrowser(path string) string {

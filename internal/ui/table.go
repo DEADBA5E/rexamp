@@ -64,6 +64,7 @@ type Action struct {
 	Handoff     bool
 	Copy, Paste bool
 	Undo, Quit  bool
+	Toggle      bool
 }
 
 type tableRow struct {
@@ -82,6 +83,7 @@ const (
 type Table struct {
 	Playing, Message, Notice string
 	Position                 float64
+	Paused                   bool
 	Width, Height            int
 	lists                    []library.Playlist
 	list                     int
@@ -550,6 +552,8 @@ func (t *Table) key(r rune) (action Action, err error) {
 		}
 	case t.prompt == namePrompt:
 		return t.typeName(r), nil
+	case r == ' ' && t.prompt == noPrompt && t.Playing != "":
+		action.Toggle = true
 	case r == keyEnter || r == ' ' && t.prompt == noPrompt:
 		t.prompt = noPrompt
 		if t.cursor < len(t.shown) {
@@ -698,7 +702,11 @@ func (t *Table) Frame() Frame {
 		tint := white
 		if e.ID == playing {
 			tint = green
-			put(row, 0, "▶", green)
+			mark := "▶"
+			if t.Paused {
+				mark = "▮"
+			}
+			put(row, 0, mark, green)
 		}
 		bpm := "-"
 		if e.BPM > 0 {
@@ -760,7 +768,7 @@ func (t *Table) footer() (string, color) {
 	case len(t.marked) > 0:
 		return tracks(len(t.marked)) + " marked: drag, y copy, esc clear", white
 	case t.Playlist().ID == "":
-		return "↵ play  b k t a d o sort  / find  ⇥ playlist  x mark  y copy  n new playlist  q", faint
+		return "↵ play  space pause  b k t a d o sort  / find  ⇥ playlist  x mark  y copy  n new playlist  q", faint
 	}
-	return "↵ play  ⇧↑↓ move  x mark  y copy  v paste  ⌫ remove  u undo  w open beside  n new", faint
+	return "↵ play  space pause  ⇧↑↓ move  x mark  y copy  v paste  ⌫ remove  u undo  w open beside  n new", faint
 }

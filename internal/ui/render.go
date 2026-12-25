@@ -130,21 +130,64 @@ func (m *Model) header(row []cell) {
 	}
 }
 
+const buttonGap = 2
+
+type button struct {
+	label string
+	key   rune
+}
+
+// ! The labels keep their width when playback starts or stops, so the buttons stay under the pointer.
+func (m *Model) buttons() []button {
+	toggle := "▶  Play "
+	if m.Playing() {
+		toggle = "▮▮ Pause"
+	}
+	return []button{{"◀◀", 'p'}, {toggle, ' '}, {"▶▶", 'n'}}
+}
+
+// ! Button turns a click on a button in the bottom row into the key that does the same.
+func (m *Model) Button(e Event) (key rune, ok bool) {
+	if e.Kind != Press || e.Y != m.Height-1 || m.Height < 3 || m.Width < 10 || m.Message != "" {
+		return 0, false
+	}
+	x := 0
+	for _, b := range m.buttons() {
+		width := len([]rune(b.label))
+		if e.X >= x && e.X < x+width {
+			return b.key, true
+		}
+		x += width + buttonGap
+	}
+	return 0, false
+}
+
 func (m *Model) footer(row []cell, pos, total float64) {
-	state := "▶"
-	switch {
-	case m.Message != "":
+	if m.Message != "" {
 		put(row, 0, m.Message, red)
 		return
-	case m.Transport == nil:
-		state = "loading"
-	case !m.Transport.Playing():
-		state = "⏸"
 	}
+	tint := white
+	if m.Playing() {
+		tint = green
+	}
+	x := 0
+	for _, b := range m.buttons() {
+		if b.key == ' ' {
+			put(row, x, b.label, tint)
+		} else {
+			put(row, x, b.label, gray)
+		}
+		x += len([]rune(b.label)) + buttonGap
+	}
+	now := clock(pos)
+	if m.Loading && m.Transport == nil {
+		now = "loading"
+	}
+	put(row, x, now, white)
 	end := clock(total)
-	put(row, 0, clock(pos)+" "+state, white)
-	help := "←/→ 5s  ⇧ 30s  space  0-9  [ ] cue  n/p track  scroll zoom  q"
-	if at := (len(row) - len([]rune(help))) / 2; at > 14 {
+	help := "space  ←/→ 5s  ⇧ 30s  0-9  [ ] cue  n/p track  scroll zoom  q"
+	if at := (len(row) - len([]rune(help))) / 2; at > x+len(now)+2 {
 		put(row, at, help, faint)
 	}
 	put(row, len(row)-len(end), end, gray)

@@ -70,7 +70,7 @@ type browser struct {
 
 func (b *browser) refresh(ctx context.Context) error {
 	if b.path == "" {
-		playing, _ := b.host.playing()
+		playing, _, _ := b.host.playing()
 		if b.path = library.Find(playing); b.path == "" {
 			return errNoLibrary
 		}
@@ -164,6 +164,12 @@ func (b *browser) handle(ctx context.Context, e ui.Event) (quit bool, err error)
 	switch {
 	case action.Quit:
 		return true, nil
+	case action.Toggle:
+		player := b.host.player()
+		if player == nil {
+			return false, errNoPlayer
+		}
+		deliver(player.done, player.commands, command{Toggle: true})
 	case action.Pick != ui.Pick{}:
 		return false, b.play(action.Pick)
 	case action.Edit != nil:
@@ -218,7 +224,7 @@ func (h *host) browse(ctx context.Context, bl *block, dbPath, playlist string) e
 			b.table.Message = failed.Error()
 			failed = nil
 		}
-		b.table.Playing, b.table.Position = h.playing()
+		b.table.Playing, b.table.Position, b.table.Paused = h.playing()
 		list := b.table.Playlist()
 		now := status{Path: b.path, Title: filepath.Base(b.path), Playlist: list.ID}
 		if list.ID != "" {

@@ -92,6 +92,61 @@ func TestSeeking(t *testing.T) {
 	}
 }
 
+func TestButtons(t *testing.T) {
+	tests := map[string]struct {
+		x, y    int
+		message string
+		want    rune
+	}{
+		"previous":            {0, 13, "", 'p'},
+		"toggle starts":       {4, 13, "", ' '},
+		"toggle ends":         {11, 13, "", ' '},
+		"next":                {14, 13, "", 'n'},
+		"gap":                 {12, 13, "", 0},
+		"clock":               {18, 13, "", 0},
+		"another row":         {4, 12, "", 0},
+		"hidden by a message": {4, 13, "broken", 0},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			for _, playing := range []bool{false, true} {
+				m, f := newModel(50)
+				f.playing, m.Message = playing, tt.message
+				click := Event{Kind: Press, X: tt.x, Y: tt.y}
+				if got, _ := m.Button(click); got != tt.want {
+					t.Errorf("playing %v: key %q, want %q", playing, got, tt.want)
+				}
+				if m.Handle(click); tt.y == 13 && f.pos != 50 {
+					t.Errorf("a click in the bottom row moved to %v", f.pos)
+				}
+			}
+		})
+	}
+}
+
+func TestPlayingState(t *testing.T) {
+	playing, paused := &fakeTransport{playing: true}, &fakeTransport{}
+	tests := map[string]struct {
+		model Model
+		want  string
+	}{
+		"no track":       {Model{}, "Play"},
+		"loading":        {Model{Loading: true}, "Pause"},
+		"loading paused": {Model{Loading: true, Paused: true}, "Play"},
+		"playing":        {Model{Transport: playing}, "Pause"},
+		"paused":         {Model{Transport: paused}, "Play"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			m := tt.model
+			m.Track, m.Width, m.Height = &library.Track{}, 80, 5
+			if footer := m.Render()[4]; !strings.Contains(footer, tt.want) {
+				t.Errorf("footer %q lacks %q", footer, tt.want)
+			}
+		})
+	}
+}
+
 func TestZoomedDragKeepsWindowStill(t *testing.T) {
 	m, f := newModel(50)
 	m.Handle(Event{Kind: WheelUp})
