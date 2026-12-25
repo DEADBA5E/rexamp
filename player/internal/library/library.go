@@ -73,25 +73,27 @@ func Load(ctx context.Context, dbPath, audioPath string) (*Track, error) {
 		return nil, fmt.Errorf("opening library: %w", err)
 	}
 	defer db.Close()
-	return load(ctx, cdb.New(db), filepath.ToSlash(rel))
+	return load(ctx, cdb.New(db), filepath.ToSlash(rel), filepath.ToSlash(audioPath))
 }
 
-func find(ctx context.Context, q *cdb.Queries, path string) (row cdb.GetTrackSummaryByPathRow, err error) {
+func find(ctx context.Context, q *cdb.Queries, paths ...string) (row cdb.GetTrackSummaryByPathRow, err error) {
 	catalogs, err := q.ListCatalogs(ctx)
 	if err != nil {
 		return row, fmt.Errorf("listing catalogs: %w", err)
 	}
-	for _, c := range catalogs {
-		row, err = q.GetTrackSummaryByPath(ctx, cdb.GetTrackSummaryByPathParams{CatalogUuid: c.Uuid, FilePath: &path})
-		if !errors.Is(err, sql.ErrNoRows) {
-			return row, err
+	for _, path := range paths {
+		for _, c := range catalogs {
+			row, err = q.GetTrackSummaryByPath(ctx, cdb.GetTrackSummaryByPathParams{CatalogUuid: c.Uuid, FilePath: &path})
+			if !errors.Is(err, sql.ErrNoRows) {
+				return row, err
+			}
 		}
 	}
 	return row, ErrNotFound
 }
 
-func load(ctx context.Context, q *cdb.Queries, path string) (*Track, error) {
-	row, err := find(ctx, q, path)
+func load(ctx context.Context, q *cdb.Queries, path, absolute string) (*Track, error) {
+	row, err := find(ctx, q, path, absolute)
 	if err != nil {
 		return nil, fmt.Errorf("finding track: %w", err)
 	}

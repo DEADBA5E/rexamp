@@ -35,6 +35,33 @@ func newLibrary(t *testing.T) string {
 	return path
 }
 
+func TestAbsolutePath(t *testing.T) {
+	path := newLibrary(t)
+	audio := filepath.Join(t.TempDir(), "elsewhere.flac")
+	db, err := cdb.Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(t.Context(), "UPDATE catalog_tracks SET file_path = ?", filepath.ToSlash(audio)); err != nil {
+		t.Fatal(err)
+	}
+	lists, err := List(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := lists[0].Entries[0].Path; got != audio {
+		t.Errorf("path = %q, want %q", got, audio)
+	}
+	track, err := Load(t.Context(), path, audio)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if track.Title != "Title" {
+		t.Errorf("title = %q", track.Title)
+	}
+}
+
 func TestLoad(t *testing.T) {
 	db := newLibrary(t)
 	audio := filepath.Join(filepath.Dir(db), "Set", "01. Ø [x].flac")

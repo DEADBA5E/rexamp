@@ -172,6 +172,11 @@ func playlists(ctx context.Context, q *cdb.Queries) ([]cdb.CatalogPlaylist, erro
 	return all, nil
 }
 
+// ! Libraries from DEADCA7 have absolute paths.
 func audioPath(dbPath string, file *string) string {
-	return filepath.Join(filepath.Dir(dbPath), filepath.FromSlash(deref(file)))
+	path := filepath.FromSlash(deref(file))
+	if filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(filepath.Dir(dbPath), path)
 }
