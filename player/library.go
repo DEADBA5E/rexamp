@@ -149,11 +149,18 @@ func (b *browser) setArchived(ctx context.Context, tracks []library.Entry, archi
 	if err := errors.Join(err, b.refresh(ctx)); err != nil {
 		return err
 	}
-	playing, _, _ := b.host.playing()
-	if player := b.host.player(); archived && player != nil && slices.ContainsFunc(tracks, func(e library.Entry) bool { return e.Path == playing }) {
-		deliver(player.done, player.commands, command{Skip: true})
+	if archived {
+		b.skipDecided(tracks)
 	}
 	return nil
+}
+
+// ! skipDecided moves the player on if its track is among those that were just starred or archived.
+func (b *browser) skipDecided(tracks []library.Entry) {
+	playing, _, _ := b.host.playing()
+	if player := b.host.player(); player != nil && slices.ContainsFunc(tracks, func(e library.Entry) bool { return e.Path == playing }) {
+		deliver(player.done, player.commands, command{Skip: true})
+	}
 }
 
 // ! archive restores the selected tracks if all of them are archived already.
@@ -189,6 +196,7 @@ func (b *browser) star(ctx context.Context) error {
 		if len(tracks) == 1 {
 			b.table.Advance()
 		}
+		b.skipDecided(tracks)
 	}
 	return nil
 }

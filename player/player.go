@@ -220,6 +220,7 @@ func (s *session) located(ctx context.Context) (db string, track library.Entry, 
 	return db, track, nil
 }
 
+// ! star also moves on to the next track, unless it removes the star.
 func (s *session) star(ctx context.Context) error {
 	if s.path == "" {
 		return nil
@@ -228,7 +229,10 @@ func (s *session) star(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return library.SetStarred(ctx, db, []library.Entry{track}, !track.Starred)
+	if err := library.SetStarred(ctx, db, []library.Entry{track}, !track.Starred); err != nil || track.Starred {
+		return err
+	}
+	return s.skip(ctx)
 }
 
 // ! archive also moves on to the next track, unless it restores the track.

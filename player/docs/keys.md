@@ -12,7 +12,7 @@
 | n / p | Next / previous track of the playlist it was started from, or file in the folder |
 | Space, or click Play / Pause | Pause or play, also while a track is loading |
 | Click ◀◀ / ▶▶ | Previous / next track |
-| s | Star the playing track, or remove its star |
+| s | Star the playing track and go to the next one, or remove its star |
 | e | Archive the playing track and go to the next one, or restore it if it is archived |
 | q | Quit |
 
@@ -51,6 +51,8 @@ It controls the library block used last. A block that shows `Starred` or `Archiv
 | --- | --- |
 | s | Star the selected or marked tracks, or remove their stars if all have one |
 | u | Undo |
+
+Starring one track moves on to the next. If it is playing, so does the player, which stays paused if it was paused.
 
 Starred tracks stay in their lists with a ★. They are also in a playlist called `Starred`, which you can reorder. Archiving a track removes its star, and starring an archived track restores it.
 
