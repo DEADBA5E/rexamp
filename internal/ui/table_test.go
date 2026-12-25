@@ -78,6 +78,33 @@ func TestTable(t *testing.T) {
 	}
 }
 
+func TestTableSpace(t *testing.T) {
+	tests := []struct {
+		name, playing string
+		events        []Event
+		want          Action
+	}{
+		{"nothing open plays the selection", "", keys(" "), Action{Pick: Pick{Path: "/b"}}},
+		{"pauses instead of restarting", "/b", keys(" "), Action{Toggle: true}},
+		{"pauses with another track selected", "/b", append([]Event{{Kind: Down}}, keys(" ")...), Action{Toggle: true}},
+		{"types a space in a search", "/b", keys("/a "), Action{}},
+		{"enter still plays", "/b", keys("\r"), Action{Pick: Pick{Path: "/b"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			table := newTable()
+			table.Playing = tt.playing
+			var got Action
+			for _, e := range tt.events {
+				got = table.Handle(e)
+			}
+			if got != tt.want {
+				t.Errorf("action = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestTableOverview(t *testing.T) {
 	tests := []struct {
 		name    string

@@ -10,7 +10,8 @@
 | 0-9 | Jump to 0-90% |
 | [ / ] | Previous / next cue |
 | n / p | Next / previous track of the playlist it was started from, or file in the folder |
-| Space | Pause or play |
+| Space, or click Play / Pause | Pause or play, also while a track is loading |
+| Click ◀◀ / ▶▶ | Previous / next track |
 | q | Quit |
 
 ## Library
@@ -18,6 +19,8 @@
 | Key | Action |
 | --- | --- |
 | b, k, t, a, d, o | Sort by BPM, key, title, artist, time or playlist order (#); again reverses |
+| Enter, click a track | Play it from the start |
+| Space | Pause or play the player; plays the selected track if none is open |
 | Click or drag a waveform | Play from there, or seek the playing track |
 | Up / Down | Move; hold to repeat |
 | / , Escape | Search, clear |

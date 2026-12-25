@@ -100,7 +100,7 @@ func (s *session) open(ctx context.Context, path string) error {
 	}
 	s.path, s.sounding = path, false
 	s.playing.Store(path)
-	s.model = &ui.Model{Track: track, Playlist: s.queue.Name, Width: s.model.Width, Height: s.model.Height}
+	s.model = &ui.Model{Track: track, Playlist: s.queue.Name, Loading: true, Paused: s.resume.paused, Width: s.model.Width, Height: s.model.Height}
 	ctx, s.stop = context.WithCancel(ctx)
 	go func() {
 		d := s.decode(ctx, path, track.Wave == nil)
@@ -116,6 +116,7 @@ func (s *session) start(d decoded) error {
 	if d.path != s.path {
 		return nil
 	}
+	s.model.Loading = false
 	if d.err != nil {
 		return d.err
 	}
@@ -139,14 +140,20 @@ func (s *session) start(d decoded) error {
 }
 
 func (s *session) handle(ctx context.Context, e ui.Event) (quit bool, err error) {
-	if e.Kind != ui.Rune || e.Rune != 'n' && e.Rune != 'p' {
-		return s.model.Handle(e)
+	if key, ok := s.model.Button(e); ok {
+		e = ui.Event{Kind: ui.Rune, Rune: key}
 	}
-	direction := 1
-	if e.Rune == 'p' {
-		direction = -1
+	if e.Kind == ui.Rune {
+		switch e.Rune {
+		case ' ':
+			return false, s.apply(ctx, command{Toggle: true})
+		case 'n':
+			return false, s.step(ctx, 1)
+		case 'p':
+			return false, s.step(ctx, -1)
+		}
 	}
-	return false, s.step(ctx, direction)
+	return s.model.Handle(e)
 }
 
 // ! step follows the playlist the track was started from, or else its folder.
@@ -243,7 +250,10 @@ func (s *session) apply(ctx context.Context, c command) error {
 	case s.player == nil && c.Seek != nil:
 		s.resume.at = *c.Seek
 	case s.player == nil && c.Toggle:
-		s.resume.paused = !s.resume.paused
+		if s.model.Loading {
+			s.resume.paused = !s.resume.paused
+			s.model.Paused = s.resume.paused
+		}
 	case c.Seek != nil:
 		return s.player.Seek(min(*c.Seek, s.player.Duration()))
 	case c.Toggle:
