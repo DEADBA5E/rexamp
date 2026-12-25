@@ -26,6 +26,7 @@ type hostMessage struct {
 	Close    bool          `json:"close"`
 	Library  *string       `json:"library"`
 	Tree     bool          `json:"tree"`
+	Folded   string        `json:"folded"`
 	Playlist string        `json:"playlist"`
 	At       float64       `json:"at"`
 	Paused   bool          `json:"paused"`
@@ -48,6 +49,7 @@ type status struct {
 	Position float64       `json:"position"`
 	Playing  bool          `json:"playing"`
 	Queue    library.Queue `json:"queue"`
+	Folded   string        `json:"folded"`
 }
 
 type blockMessage struct {
@@ -220,7 +222,7 @@ func (h *host) start(ctx context.Context, m hostMessage) *block {
 		run = func() error { return h.play(ctx, b) }
 	}
 	if m.Tree {
-		run = func() error { return h.browseTree(ctx, b, *m.Library) }
+		run = func() error { return h.browseTree(ctx, b, *m.Library, m.Folded) }
 	}
 	h.blocks[id] = b
 	go b.pump()

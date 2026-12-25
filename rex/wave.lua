@@ -76,7 +76,7 @@ local function receive(line)
   if status then
     if status.path ~= "" then
       if block.cache.library then
-        block.state.library, block.state.playlist = status.path, status.playlist
+        block.state.library, block.state.playlist, block.state.folded = status.path, status.playlist, status.folded
       else
         block.state.path, block.state.position, block.state.playing = status.path, status.position, status.playing
         block.state.queue = status.queue
@@ -142,7 +142,7 @@ local function revive()
   for _, block in pairs(blocks) do
     if block.cache.error then
       block.cache.error = nil
-      send(block, block.cache.library and { library = block.state.library or "", playlist = block.state.playlist, tree = block.cache.tree } or {})
+      send(block, block.cache.library and { library = block.state.library or "", playlist = block.state.playlist, tree = block.cache.tree, folded = block.state.folded } or {})
       if block.cache.width then send(block, { size = { block.cache.width, block.cache.height } }) end
       if block.state.path then
         send(block, { open = block.state.path, queue = block.state.queue, at = block.state.position or 0, paused = not block.state.playing })
@@ -345,7 +345,7 @@ local tree = rex.block_type({
   create = function(self)
     blocks[self.id] = self
     self.cache.rows, self.cache.library, self.cache.tree = {}, true, true
-    send(self, { library = self.state.library or self.options.path or "", tree = true })
+    send(self, { library = self.state.library or self.options.path or "", tree = true, folded = self.state.folded })
   end,
   draw = draw,
   close = close,

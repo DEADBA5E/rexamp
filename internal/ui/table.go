@@ -145,6 +145,11 @@ func (t *Table) Playlist() library.Playlist {
 
 // ! Show opens a playlist by ID or name, in its own order.
 func (t *Table) Show(playlist string) bool {
+	if playlist == library.ArchiveID || strings.EqualFold(playlist, library.ArchiveName) {
+		t.sort, t.descending, t.filter, t.view = ByOrder, false, "", library.Archived
+		t.pick(0)
+		return true
+	}
 	i := slices.IndexFunc(t.lists, func(p library.Playlist) bool {
 		return p.ID != "" && (p.ID == playlist || strings.EqualFold(p.Name, playlist))
 	})
@@ -152,14 +157,20 @@ func (t *Table) Show(playlist string) bool {
 		return false
 	}
 	t.sort, t.descending, t.filter = ByOrder, false, ""
+	if t.view == library.Archived {
+		t.view = library.Current
+	}
 	t.pick(i)
 	return true
 }
 
-// ! NextLeft picks the first track that is still to be starred or archived, or the first of the starred ones.
+// ! InArchive says that the list is every archived track.
+func (t *Table) InArchive() bool { return t.Playlist().ID == "" && t.view == library.Archived }
+
+// ! NextLeft picks the first track that is still to be starred or archived, or the first of the starred or archived ones.
 func (t *Table) NextLeft() Pick {
-	starred := t.Playlist().Name == library.StarredName
-	i := slices.IndexFunc(t.shown, func(r tableRow) bool { return starred || !r.Reviewed() })
+	decided := t.Playlist().Name == library.StarredName || t.view == library.Archived
+	i := slices.IndexFunc(t.shown, func(r tableRow) bool { return decided || !r.Reviewed() })
 	if i < 0 {
 		return Pick{}
 	}
@@ -552,6 +563,9 @@ func (t *Table) press(e Event) Pick {
 
 func (t *Table) place(row tableRow) Place {
 	list := t.Playlist()
+	if t.InArchive() {
+		return Place{Playlist: library.ArchiveID, Name: library.ArchiveName, Number: row.number, View: t.view}
+	}
 	if list.ID == "" {
 		return Place{View: t.view}
 	}

@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"rex-wave/internal/library"
 )
@@ -37,11 +38,62 @@ func (t *Tree) Load(lists []library.Playlist) {
 	if at.list >= 0 && at.list < len(t.lists) {
 		id = t.lists[at.list].ID
 	}
-	t.lists = lists
+	t.lists = withArchive(lists)
 	t.build()
 	if id != "" {
 		t.Reveal(id)
 	}
+}
+
+// ! withArchive adds the archived tracks as a playlist, after the others that are outside a folder.
+func withArchive(lists []library.Playlist) []library.Playlist {
+	if len(lists) == 0 {
+		return nil
+	}
+	archive := library.Playlist{ID: library.ArchiveID, Name: library.ArchiveName}
+	for _, e := range lists[0].Entries {
+		if e.Archived {
+			archive.Entries = append(archive.Entries, e)
+		}
+	}
+	at := slices.IndexFunc(lists, func(p library.Playlist) bool { return p.Folder != "" })
+	if at < 0 {
+		at = len(lists)
+	}
+	return slices.Insert(slices.Clone(lists), at, archive)
+}
+
+// ! Folded lists the closed folders, one per line, so they can be saved.
+func (t *Tree) Folded() string {
+	var names []string
+	for name, closed := range t.closed {
+		if closed {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return strings.Join(names, "\n")
+}
+
+func (t *Tree) Fold(folded string) {
+	t.closed = map[string]bool{}
+	for name := range strings.Lines(folded) {
+		t.closed[strings.TrimSuffix(name, "\n")] = true
+	}
+	t.build()
+}
+
+// ! Select moves to a playlist, or to its folder if that is closed.
+func (t *Tree) Select(id string) {
+	i := slices.IndexFunc(t.lists, func(p library.Playlist) bool { return p.ID == id })
+	if i < 0 {
+		return
+	}
+	row := treeRow{t.lists[i].Folder, i}
+	if t.closed[row.folder] {
+		row.list = -1
+	}
+	t.cursor = max(0, slices.Index(t.rows, row))
 }
 
 func (t *Tree) current() treeRow {
@@ -77,7 +129,7 @@ func (t *Tree) set(folder string, closed bool) {
 	}
 }
 
-// ! Reveal selects a playlist, and opens its folder if needed. An empty ID is the list of every track.
+// ! Reveal selects a playlist, and opens its folder if needed.
 func (t *Tree) Reveal(id string) {
 	i := slices.IndexFunc(t.lists, func(p library.Playlist) bool { return p.ID == id })
 	if i < 0 {
@@ -86,7 +138,7 @@ func (t *Tree) Reveal(id string) {
 	if folder := t.lists[i].Folder; t.closed[folder] {
 		t.set(folder, false)
 	}
-	t.cursor = max(0, slices.Index(t.rows, treeRow{t.lists[i].Folder, i}))
+	t.Select(id)
 }
 
 func (t *Tree) visible() int { return max(1, t.Height-treeTop-1) }
@@ -176,19 +228,27 @@ func (t *Tree) key(r rune) TreeAction {
 	return TreeAction{}
 }
 
-func (t *Tree) counts(row treeRow) (left, starred int) {
+// ! counts has each track once, also when several sets of a folder hold it.
+func (t *Tree) counts(row treeRow) (left, starred, archived int) {
+	seen := map[string]bool{}
 	for i, p := range t.lists {
 		if i != row.list && (row.list >= 0 || p.Folder != row.folder) {
 			continue
 		}
-		left += p.Left()
 		for _, e := range p.Entries {
-			if e.Starred {
+			switch {
+			case seen[e.ID]:
+			case e.Archived:
+				archived++
+			case e.Starred:
 				starred++
+			default:
+				left++
 			}
+			seen[e.ID] = true
 		}
 	}
-	return left, starred
+	return left, starred, archived
 }
 
 func (t *Tree) Frame() Frame {
@@ -211,10 +271,32 @@ func (t *Tree) Frame() Frame {
 			}
 		}
 	}
-	put(rows[0], 1, fmt.Sprintf("%d of %d sets done", done, sets), gray)
+	// ! columns holds the right edge of each count. A narrow block only has room for the first.
+	names := []string{"left", "★", "archived"}
+	if t.Width < 60 {
+		names[2] = "arch"
+	}
+	if t.Width < 40 {
+		names = names[:1]
+	}
+	columns := make([]int, len(names))
+	edge := t.Width - 1
+	for i := len(names) - 1; i >= 0; i-- {
+		columns[i] = edge
+		edge -= max(6, len([]rune(names[i]))+2)
+	}
+	right := func(row []cell, column int, text string, tint color) {
+		if column < len(columns) {
+			put(row, columns[column]-len([]rune(text)), text, tint)
+		}
+	}
+	put(rows[0], 1, fit(fmt.Sprintf("%d of %d sets done", done, sets), edge-1), gray)
+	for i, name := range names {
+		right(rows[0], i, name, gray)
+	}
 	for y := range min(t.visible(), len(t.rows)-t.offset) {
 		row, r := rows[treeTop+y], t.rows[t.offset+y]
-		left, starred := t.counts(r)
+		left, starred, archived := t.counts(r)
 		name, tint, x := r.folder, folder, 1
 		switch {
 		case r.list >= 0:
@@ -227,22 +309,16 @@ func (t *Tree) Frame() Frame {
 		default:
 			name = "▾ " + name
 		}
-		// ! Playlists outside a folder, such as Starred, aren't work to get through.
-		note := fmt.Sprint(left)
-		switch {
-		case r.folder == "":
-			note = fmt.Sprint(len(t.lists[r.list].Entries))
-		case left == 0:
-			note, tint = "✓", gray
+		if r.folder != "" && left == 0 {
+			tint = gray
+			right(row, 0, "✓", green)
 		}
-		at := t.Width - 1 - len([]rune(note))
-		put(row, at, note, tint)
-		if r.folder != "" && starred > 0 {
-			stars := fmt.Sprintf("★%d ", starred)
-			at -= len([]rune(stars))
-			put(row, at, stars, star)
+		for i, n := range []int{left, starred, archived} {
+			if n > 0 {
+				right(row, i, fmt.Sprint(n), []color{tint, star, gray}[i])
+			}
 		}
-		put(row, x, fit(name, at-x-1), tint)
+		put(row, x, fit(name, edge-x), tint)
 		if t.offset+y == t.cursor {
 			for i := range row {
 				row[i].bg = selection

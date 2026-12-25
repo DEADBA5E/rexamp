@@ -16,6 +16,9 @@ const (
 	StarredName = "Starred"
 )
 
+// ! ArchiveID stands for every archived track of the library, across catalogs and before there is an Archive playlist.
+const ArchiveID = "archive"
+
 // ! View says which tracks a list shows, and which ones playback goes on to.
 type View int
 

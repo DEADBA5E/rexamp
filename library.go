@@ -310,7 +310,10 @@ func (h *host) browse(ctx context.Context, bl *block, dbPath, playlist string) e
 		if list.ID != "" {
 			now.Title = list.Name + " - " + now.Title
 		}
-		bl.browsing.Store(browsing{path: b.path, list: list.ID, starred: list.Name == library.StarredName})
+		if b.table.InArchive() {
+			now.Playlist, now.Title = library.ArchiveID, library.ArchiveName+" - "+now.Title
+		}
+		bl.browsing.Store(browsing{path: b.path, list: now.Playlist, decided: list.Name == library.StarredName || b.table.InArchive()})
 		if err := bl.paint(b.table.Frame(), now); err != nil {
 			return err
 		}

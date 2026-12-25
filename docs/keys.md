@@ -31,7 +31,9 @@
 
 ## Sets
 
-The sets block lists the folders and playlists of a library, with the tracks left to star or archive in each. `✓` means none are left.
+The sets block lists the folders and playlists of a library, and `Archive`, which has every archived track. The columns count the tracks left to star or archive, the starred and the archived ones. `✓` means none are left. A folder counts a track once, even if several of its sets have it.
+
+The block remembers which folders are closed until you close the block itself.
 
 | Input | Action |
 | --- | --- |
@@ -41,7 +43,7 @@ The sets block lists the folders and playlists of a library, with the tracks lef
 | Left / Right, click a folder | Close or open a folder |
 | s, e, Space, n, p | Star, archive, pause, next and previous, for the playing track |
 
-It controls the library block used last. A block that shows `Starred` is left alone while there is another one. Playlists in folders have no tab in the library, except the open one.
+It controls the library block used last. A block that shows `Starred` or `Archive` is left alone while there is another one. Playlists in folders have no tab in the library, except the open one.
 
 ## Stars
 

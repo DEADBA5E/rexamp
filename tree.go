@@ -15,10 +15,10 @@ import (
 // ! browsing is what a library block shows, for the tree blocks to follow.
 type browsing struct {
 	path, list string
-	starred    bool
+	decided    bool // ! it shows the starred or archived tracks
 }
 
-// ! list finds the library block a tree controls: the one used last. One that shows the starred tracks is only used
+// ! list finds the library block a tree controls: the one used last. One that shows the starred or archived tracks is only used
 // ! when there is no other.
 func (h *host) list(path string) (*block, browsing) {
 	h.mu.Lock()
@@ -30,19 +30,19 @@ func (h *host) list(path string) (*block, browsing) {
 		if !ok || path != "" && now.path != path {
 			continue
 		}
-		if found == nil || shows.starred && !now.starred || shows.starred == now.starred && b.used > found.used {
+		if found == nil || shows.decided && !now.decided || shows.decided == now.decided && b.used > found.used {
 			found, shows = b, now
 		}
 	}
 	return found, shows
 }
 
-// ! stars finds a library block that shows the given playlist of starred tracks.
-func (h *host) stars(path, playlist string) *block {
+// ! decided finds a library block that shows the given playlist of starred or archived tracks.
+func (h *host) decided(path, playlist string) *block {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, b := range h.blocks {
-		if now, ok := b.browsing.Load().(browsing); ok && now == (browsing{path: path, list: playlist, starred: true}) {
+		if now, ok := b.browsing.Load().(browsing); ok && now == (browsing{path: path, list: playlist, decided: true}) {
 			return b
 		}
 	}
@@ -101,7 +101,7 @@ func (b *treeBrowser) follow() {
 	b.wanted = ""
 	if shows.list != b.seen {
 		b.seen = shows.list
-		b.tree.Reveal(shows.list)
+		b.tree.Select(shows.list)
 	}
 }
 
@@ -124,10 +124,10 @@ func (b *treeBrowser) handle(e ui.Event) (quit bool, err error) {
 			}
 			return false, b.block.send(blockMessage{Block: b.block.id, Split: action.Show})
 		}
-		// ! The starred tracks may have a block of their own. Then the list keeps showing its set.
-		if stars := b.host.stars(b.path, action.Show); stars != nil && stars != list {
+		// ! Starred and archived tracks may have a block of their own. Then the list keeps showing its set.
+		if own := b.host.decided(b.path, action.Show); own != nil && own != list {
 			if action.Play {
-				deliver(stars.done, stars.commands, command{Show: action.Show, Play: true})
+				deliver(own.done, own.commands, command{Show: action.Show, Play: true})
 			}
 			return false, nil
 		}
@@ -137,8 +137,9 @@ func (b *treeBrowser) handle(e ui.Event) (quit bool, err error) {
 	return false, nil
 }
 
-func (h *host) browseTree(ctx context.Context, bl *block, dbPath string) error {
+func (h *host) browseTree(ctx context.Context, bl *block, dbPath, folded string) error {
 	b := &treeBrowser{host: h, block: bl, tree: &ui.Tree{}, path: dbPath}
+	b.tree.Fold(folded)
 	tick := time.NewTicker(time.Second / 4)
 	defer tick.Stop()
 	failed := b.refresh(ctx)
@@ -147,7 +148,7 @@ func (h *host) browseTree(ctx context.Context, bl *block, dbPath string) error {
 			b.tree.Message = failed.Error()
 			failed = nil
 		}
-		if err := bl.paint(b.tree.Frame(), status{Path: b.path, Title: "Sets - " + filepath.Base(b.path)}); err != nil {
+		if err := bl.paint(b.tree.Frame(), status{Path: b.path, Title: "Sets - " + filepath.Base(b.path), Folded: b.tree.Folded()}); err != nil {
 			return err
 		}
 		select {

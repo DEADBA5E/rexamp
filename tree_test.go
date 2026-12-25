@@ -8,7 +8,7 @@ func TestTreeControls(t *testing.T) {
 		used int
 	}
 	set, other := browsing{path: "a", list: "set"}, browsing{path: "b", list: "set"}
-	stars := browsing{path: "a", list: "stars", starred: true}
+	stars := browsing{path: "a", list: "stars", decided: true}
 	tests := []struct {
 		name   string
 		blocks map[string]shown

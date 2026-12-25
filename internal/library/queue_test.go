@@ -36,6 +36,40 @@ func TestQueueStepSkipsHiddenTracks(t *testing.T) {
 	}
 }
 
+func TestQueueStepInArchive(t *testing.T) {
+	db, _, tracks := newQueue(t)
+	if err := SetArchived(t.Context(), db, []Entry{tracks["ct"], tracks["ct3"]}, true); err != nil {
+		t.Fatal(err)
+	}
+	lists, err := List(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var archived []string
+	var numbers []int
+	for i, e := range lists[0].Entries {
+		if e.Archived {
+			archived, numbers = append(archived, e.Path), append(numbers, i+1)
+		}
+	}
+	if len(archived) != 2 {
+		t.Fatalf("archived = %q", archived)
+	}
+	for _, tt := range []struct {
+		name      string
+		from      int
+		direction int
+		want      string
+	}{{"next", 0, 1, archived[1]}, {"end", 1, 1, ""}, {"previous", 1, -1, archived[0]}, {"start", 0, -1, ""}} {
+		t.Run(tt.name, func(t *testing.T) {
+			q := Queue{Library: db, Playlist: ArchiveID, Number: numbers[tt.from], View: Archived}
+			if got, _, err := q.Step(t.Context(), archived[tt.from], tt.direction); err != nil || got != tt.want {
+				t.Errorf("got %q, %v, want %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
 func newQueue(t *testing.T) (db, id string, tracks map[string]Entry) {
 	t.Helper()
 	db = newEditable(t)
