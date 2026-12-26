@@ -6,6 +6,7 @@ import (
 
 	"rex-wave/internal/latency"
 	"rex-wave/internal/library"
+	"rex-wave/internal/rhythm"
 )
 
 type Transport interface {
@@ -27,6 +28,9 @@ type Model struct {
 	// ! Latency delays the beat flash, spread and glow behind the playhead.
 	Latency *latency.Offset
 	Shuffle bool
+	// ! Rhythm is the beats found in the track's audio, for a track with no beat grid of its own. Until it arrives
+	// ! the beats are estimated from the wave.
+	Rhythm *rhythm.Grid
 	// ! Loading and Paused describe a track that has no Transport yet.
 	Loading, Paused bool
 	// ! HelpOpen shows every action below the wave. It outlives the track, so the player carries it to the next.

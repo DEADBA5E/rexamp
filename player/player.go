@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"rex-wave/internal/control"
 	"rex-wave/internal/latency"
 	"rex-wave/internal/library"
+	"rex-wave/internal/rhythm"
 	"rex-wave/internal/ui"
 	"rex-wave/internal/wave"
 )
@@ -46,7 +48,15 @@ type decoded struct {
 	player   track
 	wave     *wave.Wave
 	attached bool
-	err      error
+	// ! beats finds the beats in the track's audio, wherever the audio was decoded. It is nil when nothing was.
+	beats func(ctx context.Context) (*rhythm.Grid, error)
+	err   error
+}
+
+// ! heard is the beats found in the audio of the track at path.
+type heard struct {
+	path string
+	grid *rhythm.Grid
 }
 
 type session struct {
@@ -57,6 +67,7 @@ type session struct {
 	id       string
 	reattach bool
 	ready    chan decoded
+	heard    chan heard
 	model    *ui.Model
 	path     string
 	player   track
@@ -100,6 +111,22 @@ func (s *session) open(ctx context.Context, path string) error {
 		d := s.audio.Open(ctx, s.id, path, o)
 		select {
 		case s.ready <- d:
+		case <-ctx.Done():
+			return
+		}
+		// The track plays while its beats are found, which takes a fraction of a second for a song.
+		if d.err != nil || d.beats == nil || len(track.Beats) > 0 {
+			return
+		}
+		grid, err := d.beats(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("finding beats", "path", path, "err", err)
+			}
+			return
+		}
+		select {
+		case s.heard <- heard{path: path, grid: grid}:
 		case <-ctx.Done():
 		}
 	}()
@@ -314,6 +341,7 @@ func newSession(dbPath string, audio backend, id string) *session {
 		id:       id,
 		reattach: id != "",
 		ready:    make(chan decoded),
+		heard:    make(chan heard),
 		shuffle:  newShuffle(),
 		model:    &ui.Model{Track: &library.Track{Title: "Choose a file to play"}, Latency: outputLatency},
 	}
@@ -427,6 +455,10 @@ func (s *session) run(ctx context.Context, f front, requests <-chan string, inte
 			s.model.Width, s.model.Height = z.width, z.height
 		case d := <-s.ready:
 			failed = s.start(d)
+		case h := <-s.heard:
+			if h.path == s.path {
+				s.model.Rhythm = h.grid
+			}
 		case path := <-requests:
 			failed = s.apply(ctx, command{Open: path})
 		case c := <-f.Commands():

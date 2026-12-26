@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"rex-wave/internal/audio"
+	"rex-wave/internal/library"
 	"rex-wave/internal/media"
+	"rex-wave/internal/rhythm"
 )
 
 type fakeOutput struct {
@@ -270,6 +272,70 @@ func TestPlayersIndependent(t *testing.T) {
 	}
 	if _, err := c.Open(t.Context(), "c", "missing", OpenOptions{}); err == nil {
 		t.Error("opening a missing file worked")
+	}
+}
+
+func TestBeatsAreFoundOncePerTrack(t *testing.T) {
+	sock := socket(t)
+	var mu sync.Mutex
+	found := 0
+	start(t, Config{Socket: sock, Beats: func(pcm []byte) *rhythm.Grid {
+		mu.Lock()
+		found++
+		mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+		return &rhythm.Grid{
+			Beats:      []library.Beat{{Bar: 1, Time: 0.5}, {Bar: 2, Time: 1}},
+			Strength:   []float64{1, 0.25},
+			Confidence: 0.75,
+		}
+	}})
+	first := NewClient(sock, nil)
+	p, err := first.Open(t.Context(), "block", "a.flac", OpenOptions{Volume: 0.5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			g, err := p.Beats(t.Context())
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if len(g.Beats) != 2 || g.Beats[1] != (library.Beat{Bar: 2, Time: 1}) || g.Strength[1] != 0.25 || g.Confidence != 0.75 {
+				t.Errorf("beats %+v", g)
+			}
+		})
+	}
+	wg.Wait()
+	drop(first)
+	time.Sleep(100 * time.Millisecond)
+
+	second := NewClient(sock, nil)
+	again, err := second.Open(t.Context(), "block", "a.flac", OpenOptions{Attach: true, Volume: 0.5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g, err := again.Beats(t.Context()); err != nil || g == nil || len(g.Beats) != 2 {
+		t.Fatalf("beats after reattaching %+v, %v", g, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if found != 1 {
+		t.Errorf("looked for the beats %d times, want once", found)
+	}
+}
+
+func TestNoSteadyBeatSendsNoGrid(t *testing.T) {
+	sock := socket(t)
+	start(t, Config{Socket: sock, Beats: func([]byte) *rhythm.Grid { return nil }})
+	p, err := NewClient(sock, nil).Open(t.Context(), "block", "a.flac", OpenOptions{Volume: 0.5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g, err := p.Beats(t.Context()); err != nil || g != nil {
+		t.Errorf("beats %+v, %v, want none and no error", g, err)
 	}
 }
 

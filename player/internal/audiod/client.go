@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"rex-wave/internal/rhythm"
 	"rex-wave/internal/wave"
 )
 
@@ -380,6 +381,16 @@ func (p *Player) Wave() *wave.Wave { return p.wave }
 
 // ! Attached is true when Open found the player already playing the track.
 func (p *Player) Attached() bool { return p.attached }
+
+// ! Beats returns the beats the audio process finds in the track's samples, or nil when it has no steady beat. The
+// ! first ask for a track waits for the analysis, a fraction of a second for a song.
+func (p *Player) Beats(ctx context.Context) (*rhythm.Grid, error) {
+	m, err := p.cc.call(ctx, request{Op: "beats", Player: p.id, Gen: p.gen})
+	if err != nil {
+		return nil, err
+	}
+	return decodeBeats(m.Beats), nil
+}
 
 func (p *Player) command(op string, at float64) error {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)

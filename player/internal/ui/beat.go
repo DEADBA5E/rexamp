@@ -5,6 +5,7 @@ import (
 	"sort"
 
 	"rex-wave/internal/library"
+	"rex-wave/internal/rhythm"
 	"rex-wave/internal/wave"
 )
 
@@ -75,51 +76,62 @@ type beat struct {
 }
 
 // ! beatGrid is the beats of one track and the glow of its swells, kept between frames. The wave a track plays from
-// ! may arrive after the track opens, so both are found again when the wave or the track's own beats change.
+// ! and the beats found in its audio may arrive after the track opens, so both are found again when either of them
+// ! or the track's own beats change.
 type beatGrid struct {
 	wave  *wave.Wave
 	given int
+	heard *rhythm.Grid
 	found bool
 	beats []beat
 	glow  []float32
 }
 
-// ! beats returns the track's own beat grid, or one estimated from its wave when it has none, each beat weighed by
-// ! how clearly the wave hits on it. The track's own grid is trusted for its timing, but each of its beats flashes only
-// ! as hard as the wave hits there.
+// ! beats returns the track's own beat grid, or else the one found in its audio, or else one estimated from its
+// ! wave, each beat weighed by how clearly it hits. The track's own grid is trusted for its timing, but each of its
+// ! beats flashes only as hard as the wave hits there.
 func (m *Model) beats() []beat {
 	g := &m.grid
-	if g.found && g.wave == m.Track.Wave && g.given == len(m.Track.Beats) {
+	if g.found && g.wave == m.Track.Wave && g.given == len(m.Track.Beats) && g.heard == m.Rhythm {
 		return g.beats
 	}
-	*g = beatGrid{wave: m.Track.Wave, given: len(m.Track.Beats), found: true}
-	given, estimated := m.Track.Beats, false
-	if len(given) == 0 && g.wave != nil {
-		given, estimated = estimateBeats(g.wave), true
+	*g = beatGrid{wave: m.Track.Wave, given: len(m.Track.Beats), heard: m.Rhythm, found: true}
+	switch {
+	case len(m.Track.Beats) > 0:
+		g.beats, _ = weighBeats(g.wave, m.Track.Beats, false)
+	case m.Rhythm != nil:
+		g.beats = heardBeats(m.Rhythm)
+	case g.wave != nil:
+		g.beats, _ = weighBeats(g.wave, estimateBeats(g.wave), true)
 	}
-	g.beats, _ = weighBeats(g.wave, given, estimated)
 	g.glow = swells(g.wave, g.beats)
 	return g.beats
+}
+
+// ! heardBeats weighs the beats found in a track's audio by their strength and the grid's confidence.
+func heardBeats(grid *rhythm.Grid) []beat {
+	out := make([]beat, len(grid.Beats))
+	for k, b := range grid.Beats {
+		out[k] = beat{Beat: b, strength: grid.Strength[k] * grid.Confidence}
+	}
+	return out
 }
 
 const (
 	slowestBeat = 60.0  // BPM
 	fastestBeat = 180.0 // BPM
 	usualBeat   = 120.0 // BPM, where the tempo prior peaks
-	// ! tightness is how hard the beat tracker holds to the tempo: a beat 5% early or late costs about a quarter of
-	// ! a typical onset, and one 20% off costs more than any onset is worth, so the tracker only looks that far.
-	tightness = 100.0
 	// ! tempoSpan is how many seconds of the wave the tempo is read from.
 	tempoSpan = 240.0
 	// ! steadiness is how much of the onsets' energy must recur one beat later for the wave to count as having beats.
 	steadiness = 0.05
 )
 
-// ! estimateBeats finds beats in a wave with no beat grid. Onsets are rises in the low band; the tempo is the
-// ! strongest autocorrelation of the onsets between 60 and 180 BPM, weighted toward 120; and the beats are the path
-// ! through the onsets that best keeps that tempo (Ellis, "Beat Tracking by Dynamic Programming", 2007), so a tempo
-// ! that drifts or a period that falls between wave entries does not slide the beats off the hits. The downbeat is
-// ! the one of every four beats with the loudest low band. It returns nil when nothing recurs steadily enough.
+// ! estimateBeats finds beats in a wave, for a track with no beat grid whose audio has not been analyzed. Onsets are
+// ! rises in the low band; the tempo is the strongest autocorrelation of the onsets between 60 and 180 BPM, weighted
+// ! toward 120; and the beats are the path through the onsets that best keeps that tempo (rhythm.TrackBeats). The
+// ! downbeat is the one of every four beats with the loudest low band. It returns nil when nothing recurs steadily
+// ! enough.
 func estimateBeats(w *wave.Wave) []library.Beat {
 	maxLag := int(w.Rate * 60 / slowestBeat)
 	minLag := int(w.Rate * 60 / fastestBeat)
@@ -174,42 +186,7 @@ func estimateBeats(w *wave.Wave) []library.Beat {
 	if a, b, c := ac[best-1], ac[best], ac[best+1]; a-2*b+c < 0 {
 		period += (a - c) / (2 * (a - 2*b + c))
 	}
-	return numberBars(w, trackBeats(onsets, period))
-}
-
-// ! trackBeats returns the entries of the onsets on the path that best keeps period between beats.
-func trackBeats(onsets []float64, period float64) []int {
-	lo, hi := max(1, int(period*4/5)), int(math.Ceil(period*5/4))
-	cost := make([]float64, hi+1)
-	for d := lo; d <= hi; d++ {
-		l := math.Log(float64(d) / period)
-		cost[d] = tightness * l * l
-	}
-	score := make([]float64, len(onsets))
-	prev := make([]int32, len(onsets))
-	for i := range onsets {
-		best, from := 0.0, int32(-1)
-		for d := lo; d <= hi && d <= i; d++ {
-			if s := score[i-d] - cost[d]; s > best {
-				best, from = s, int32(i-d)
-			}
-		}
-		score[i], prev[i] = onsets[i]+best, from
-	}
-	end := len(onsets) - 1
-	for i := max(0, len(onsets)-hi); i < len(onsets); i++ {
-		if score[i] > score[end] {
-			end = i
-		}
-	}
-	var path []int
-	for i := int32(end); i >= 0; i = prev[i] {
-		path = append(path, int(i))
-	}
-	for i, j := 0, len(path)-1; i < j; i, j = i+1, j-1 {
-		path[i], path[j] = path[j], path[i]
-	}
-	return path
+	return numberBars(w, rhythm.TrackBeats(onsets, period))
 }
 
 // ! numberBars numbers the beats in bars of four, starting each bar on the beat whose low band is loudest on average.

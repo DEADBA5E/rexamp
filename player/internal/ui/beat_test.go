@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"rex-wave/internal/library"
+	"rex-wave/internal/rhythm"
 	"rex-wave/internal/wave"
 )
 
@@ -252,6 +253,28 @@ func TestBeatsAreFoundOncePerWave(t *testing.T) {
 	m.Track.Wave = kicks(60, 100, 0)
 	if again := m.beats(); &again[0] == &first[0] {
 		t.Error("beats kept from the last wave")
+	}
+}
+
+func TestBeatsHeardInTheAudioReplaceTheWaveEstimate(t *testing.T) {
+	m, _ := newModel(0)
+	m.Track.Wave = kicks(60, 120, 0)
+	estimated := m.beats()
+	m.Rhythm = &rhythm.Grid{
+		Beats:      []library.Beat{{Bar: 1, Time: 0.25}, {Bar: 2, Time: 0.75}},
+		Strength:   []float64{1, 0.5},
+		Confidence: 0.8,
+	}
+	heard := m.beats()
+	if len(heard) != 2 || heard[0].Time != 0.25 || heard[0].strength != 0.8 || heard[1].strength != 0.4 {
+		t.Fatalf("beats %+v, want the heard grid weighed by its confidence", heard)
+	}
+	if len(estimated) == len(heard) {
+		t.Fatal("the wave estimate has as many beats as the heard grid, so the test tells nothing")
+	}
+	m.Track.Beats = []library.Beat{{Bar: 1, Time: 0}, {Bar: 2, Time: 0.5}, {Bar: 3, Time: 1}}
+	if given := m.beats(); len(given) != 3 {
+		t.Errorf("%d beats, want the track's own 3", len(given))
 	}
 }
 

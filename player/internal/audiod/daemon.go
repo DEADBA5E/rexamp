@@ -17,7 +17,9 @@ import (
 
 	"rex-wave/internal/artwork"
 	"rex-wave/internal/audio"
+	"rex-wave/internal/library"
 	"rex-wave/internal/media"
+	"rex-wave/internal/rhythm"
 	"rex-wave/internal/wave"
 )
 
@@ -43,6 +45,8 @@ type Config struct {
 	Version int
 	Decode  func(ctx context.Context, path string) ([]byte, error)
 	Output  func(pcm []byte) (Track, error)
+	// ! Beats finds the beats in a track's samples. It defaults to rhythm.FromPCM.
+	Beats func(pcm []byte) *rhythm.Grid
 	// ! Grace and Idle default to the package's.
 	Grace, Idle time.Duration
 	// ! Media is the system's media controls, if there are any.
@@ -79,7 +83,8 @@ type entry struct {
 	artist string
 	gen    int64
 	owner  *conn
-	left   time.Time // ! when owner went away
+	left   time.Time       // ! when owner went away
+	ctx    context.Context // ! ends when the player stops
 	cancel context.CancelFunc
 	pcm    []byte
 	track  Track // ! nil while decoding
@@ -89,8 +94,12 @@ type entry struct {
 	// ! that attaches gets it as if newly opened, to start it the way it wants.
 	touched bool
 	wave    *wave.Wave
-	sent    State
-	sentAt  time.Time
+	// ! heard closes once the beats have been looked for in the samples, and grid is what was found. It is nil
+	// ! until a client first asks.
+	heard  chan struct{}
+	grid   *rhythm.Grid
+	sent   State
+	sentAt time.Time
 }
 
 type conn struct {
@@ -136,6 +145,9 @@ func Serve(ctx context.Context, c Config) error {
 	}
 	if c.Idle == 0 {
 		c.Idle = Idle
+	}
+	if c.Beats == nil {
+		c.Beats = func(pcm []byte) *rhythm.Grid { return rhythm.FromPCM(pcm, audio.SampleRate) }
 	}
 	lock, err := os.OpenFile(strings.TrimSuffix(c.Socket, ".sock")+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -419,6 +431,26 @@ func (d *daemon) handle(c *conn, r request) {
 		st := state(e)
 		e.sent, e.sentAt = st, time.Now()
 		reply.State = &st
+	case "beats":
+		e := d.players[r.Player]
+		if e == nil || e.gen != r.Gen || e.track == nil {
+			d.mu.Unlock()
+			fail(errors.New("the audio process has no such player"))
+			return
+		}
+		d.mu.Unlock()
+		go func() {
+			select {
+			case <-d.heard(e):
+				d.mu.Lock()
+				reply.Beats = encodeBeats(e.grid)
+				d.mu.Unlock()
+				c.send(reply)
+			case <-e.ctx.Done():
+				fail(errors.New("the player stopped"))
+			}
+		}()
+		return
 	case "quit":
 		d.quit()
 	default:
@@ -428,6 +460,46 @@ func (d *daemon) handle(c *conn, r request) {
 	}
 	d.mu.Unlock()
 	c.send(reply)
+}
+
+// ! heard returns a channel that closes once e's beats have been looked for, and starts looking the first time.
+// ! The search goes on after the player stops, which costs a fraction of a second of one core at most.
+func (d *daemon) heard(e *entry) <-chan struct{} {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if e.heard == nil {
+		e.heard = make(chan struct{})
+		go func(pcm []byte, heard chan struct{}) {
+			grid := d.Beats(pcm)
+			d.mu.Lock()
+			e.grid = grid
+			d.mu.Unlock()
+			close(heard)
+		}(e.pcm, e.heard)
+	}
+	return e.heard
+}
+
+func encodeBeats(g *rhythm.Grid) *beatsData {
+	if g == nil {
+		return nil
+	}
+	b := &beatsData{Times: make([]float64, len(g.Beats)), Bars: make([]int, len(g.Beats)), Strength: g.Strength, Confidence: g.Confidence}
+	for k, beat := range g.Beats {
+		b.Times[k], b.Bars[k] = beat.Time, beat.Bar
+	}
+	return b
+}
+
+func decodeBeats(b *beatsData) *rhythm.Grid {
+	if b == nil || len(b.Bars) != len(b.Times) || len(b.Strength) != len(b.Times) {
+		return nil
+	}
+	g := &rhythm.Grid{Beats: make([]library.Beat, len(b.Times)), Strength: b.Strength, Confidence: b.Confidence}
+	for k := range b.Times {
+		g.Beats[k] = library.Beat{Bar: b.Bars[k], Time: b.Times[k]}
+	}
+	return g
 }
 
 // ! attach gives c the player that already plays r.Path under r.Player, if r asks for it and there is one.
@@ -458,7 +530,7 @@ func (d *daemon) open(c *conn, r request) {
 	}
 	d.gen++
 	ctx, cancel := context.WithCancel(d.ctx)
-	e := &entry{path: r.Path, title: r.Title, artist: r.Artist, gen: d.gen, owner: c, cancel: cancel}
+	e := &entry{path: r.Path, title: r.Title, artist: r.Artist, gen: d.gen, owner: c, ctx: ctx, cancel: cancel}
 	d.players[r.Player] = e
 	d.mu.Unlock()
 	if d.Media != nil && d.Artwork != nil {
