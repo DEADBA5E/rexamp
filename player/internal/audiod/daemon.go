@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"rex-wave/internal/artwork"
 	"rex-wave/internal/audio"
 	"rex-wave/internal/media"
 	"rex-wave/internal/wave"
@@ -46,6 +47,9 @@ type Config struct {
 	Grace, Idle time.Duration
 	// ! Media is the system's media controls, if there are any.
 	Media media.Center
+	// ! Artwork finds a track's cover for Now Playing, nil when it has none. It runs once per
+	// ! opened track, beside the decoding.
+	Artwork func(path string) []byte
 }
 
 // ! Speakers is the Config that plays through the computer's audio output.
@@ -54,6 +58,10 @@ func Speakers(socket string) Config {
 	return Config{
 		Socket: socket,
 		Media:  media.System(),
+		Artwork: func(path string) []byte {
+			pic, _ := artwork.Find(path)
+			return pic
+		},
 		Decode: audio.Decode,
 		Output: func(pcm []byte) (Track, error) {
 			out, err := output()
@@ -75,6 +83,8 @@ type entry struct {
 	cancel context.CancelFunc
 	pcm    []byte
 	track  Track // ! nil while decoding
+	// ! artwork is the track's cover, nil while it is looked up and when there is none.
+	artwork []byte
 	// ! touched is set once a client has played, paused or moved the track. Until then a client
 	// ! that attaches gets it as if newly opened, to start it the way it wants.
 	touched bool
@@ -268,11 +278,11 @@ func (d *daemon) nowPlaying(now time.Time) (*media.Info, bool) {
 	var info *media.Info
 	if e := d.players[d.active]; e != nil && e.track != nil {
 		st := state(e)
-		info = &media.Info{Title: e.title, Artist: e.artist, Duration: st.Duration, Elapsed: st.Position, Playing: st.Playing}
+		info = &media.Info{Title: e.title, Artist: e.artist, Duration: st.Duration, Elapsed: st.Position, Playing: st.Playing, Artwork: e.artwork}
 	}
 	was := d.shown
 	same := info == nil && was == nil
-	if info != nil && was != nil && info.Title == was.Title && info.Artist == was.Artist && info.Duration == was.Duration && info.Playing == was.Playing {
+	if info != nil && was != nil && info.Title == was.Title && info.Artist == was.Artist && info.Duration == was.Duration && info.Playing == was.Playing && media.SameArtwork(info.Artwork, was.Artwork) {
 		expected := was.Elapsed
 		if was.Playing {
 			expected += now.Sub(d.shownAt).Seconds()
@@ -451,6 +461,14 @@ func (d *daemon) open(c *conn, r request) {
 	e := &entry{path: r.Path, title: r.Title, artist: r.Artist, gen: d.gen, owner: c, cancel: cancel}
 	d.players[r.Player] = e
 	d.mu.Unlock()
+	if d.Media != nil && d.Artwork != nil {
+		go func() {
+			pic := d.Artwork(r.Path)
+			d.mu.Lock()
+			e.artwork = pic
+			d.mu.Unlock()
+		}()
+	}
 	go func() {
 		reply := message{Re: r.ID}
 		pcm, err := d.Decode(ctx, r.Path)

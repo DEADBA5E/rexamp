@@ -1,6 +1,7 @@
 package audiod
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -405,13 +406,19 @@ func TestNowPlaying(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := &fakeMedia{}
-	start(t, Config{Socket: sock, Media: m})
+	cover := []byte("a.flac's cover")
+	start(t, Config{Socket: sock, Media: m, Artwork: func(path string) []byte {
+		if path == "a.flac" {
+			return cover
+		}
+		return nil
+	}})
 	p, err := c.Open(t.Context(), "block", "a.flac", OpenOptions{Title: "Title", Artist: "Artist"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.waitShown(t, "the paused track", func(i *media.Info) bool {
-		return i != nil && i.Title == "Title" && i.Artist == "Artist" && i.Duration == 20 && !i.Playing
+	m.waitShown(t, "the paused track with its cover", func(i *media.Info) bool {
+		return i != nil && i.Title == "Title" && i.Artist == "Artist" && i.Duration == 20 && !i.Playing && bytes.Equal(i.Artwork, cover)
 	})
 	p.Toggle()
 	m.waitShown(t, "the track playing", func(i *media.Info) bool { return i != nil && i.Playing })
@@ -429,6 +436,13 @@ func TestNowPlaying(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.waitShown(t, "the next track", func(i *media.Info) bool { return i != nil && i.Title == "Other" && i.Artist == "" })
+	m.mu.Lock()
+	for _, i := range m.published {
+		if i != nil && i.Title == "Other" && i.Artwork != nil {
+			t.Errorf("the next track, which has no cover, showed %q", i.Artwork)
+		}
+	}
+	m.mu.Unlock()
 	c.Close("block")
 	m.waitShown(t, "nothing", func(i *media.Info) bool { return i == nil })
 }

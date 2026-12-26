@@ -40,9 +40,20 @@ type frameworks struct {
 	runLoopStop func(loop uintptr)
 	defaultMode uintptr
 
-	// ! keys holds the MediaPlayer constants that Fields names.
+	// ! keys holds the MediaPlayer constants that Fields names, and artworkKey.
 	keys map[string]objc.ID
 }
+
+const artworkKey = "MPMediaItemPropertyArtwork"
+
+// ! cgSize is CoreGraphics' CGSize.
+type cgSize struct{ Width, Height float64 }
+
+// ! appKit loads AppKit, which NSImage is in, the first time a cover needs it.
+var appKit = sync.OnceValue(func() error {
+	_, err := purego.Dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", purego.RTLD_GLOBAL|purego.RTLD_NOW)
+	return err
+})
 
 var (
 	selAlloc              = objc.RegisterName("alloc")
@@ -60,6 +71,11 @@ var (
 	selNumberWithDouble   = objc.RegisterName("numberWithDouble:")
 	selCurrentRunLoop     = objc.RegisterName("currentRunLoop")
 	selAddPortForMode     = objc.RegisterName("addPort:forMode:")
+	selAutorelease        = objc.RegisterName("autorelease")
+	selDataWithBytes      = objc.RegisterName("dataWithBytes:length:")
+	selInitWithData       = objc.RegisterName("initWithData:")
+	selSize               = objc.RegisterName("size")
+	selInitWithBounds     = objc.RegisterName("initWithBoundsSize:requestHandler:")
 )
 
 // ! commands pairs each MPRemoteCommandCenter property with the Command it sends.
@@ -119,6 +135,9 @@ var load = sync.OnceValues(func() (*frameworks, error) {
 			return nil, err
 		}
 	}
+	if f.keys[artworkKey], err = constant(mp, artworkKey); err != nil {
+		return nil, err
+	}
 	return f, nil
 })
 
@@ -149,6 +168,10 @@ type system struct {
 	f *frameworks
 	// ! blocks keeps the handlers MediaPlayer holds copies of.
 	blocks []objc.Block
+	// ! art is the cover last published, and artwork the MPMediaItemArtwork made from it, which
+	// ! system holds a reference to while it is shown. Publish runs on one goroutine at a time.
+	art     []byte
+	artwork objc.ID
 }
 
 // ! System is the MediaPlayer framework, or nil when it can't be loaded.
@@ -204,7 +227,12 @@ func (s *system) Publish(info *Info) {
 		if info == nil {
 			center.Send(selSetNowPlayingInfo, objc.ID(0))
 			center.Send(selSetPlaybackState, uint(info.State()))
+			s.showArtwork(nil)
 			return
+		}
+		// ! The artwork is made once per cover, not at each position update.
+		if !SameArtwork(info.Artwork, s.art) {
+			s.showArtwork(info.Artwork)
 		}
 		dict := objc.ID(objc.GetClass("NSMutableDictionary")).Send(selAlloc).Send(selInit)
 		defer dict.Send(selRelease)
@@ -222,9 +250,52 @@ func (s *system) Publish(info *Info) {
 				dict.Send(selSetObjectForKey, value, s.f.keys[field.Key])
 			}
 		}
+		if s.artwork != 0 {
+			dict.Send(selSetObjectForKey, s.artwork, s.f.keys[artworkKey])
+		}
 		center.Send(selSetNowPlayingInfo, dict)
 		center.Send(selSetPlaybackState, uint(info.State()))
 	})
+}
+
+// ! showArtwork makes the artwork for pic current, or none for nil. The one it replaces may still
+// ! be in the center's copy of the last dictionary, which holds a reference of its own.
+func (s *system) showArtwork(pic []byte) {
+	if s.artwork != 0 {
+		s.artwork.Send(selRelease)
+	}
+	s.art, s.artwork = pic, newArtwork(pic)
+}
+
+// ! newArtwork is a retained MPMediaItemArtwork for the JPEG or PNG bytes pic, or 0 when there
+// ! are none or AppKit can't read them. Its handler makes a new autoreleased NSImage from pic at
+// ! each request, so no image outlives the artwork, however long MediaPlayer keeps it. Called
+// ! inside an autorelease pool.
+func newArtwork(pic []byte) objc.ID {
+	if len(pic) == 0 || appKit() != nil {
+		return 0
+	}
+	image := newImage(pic)
+	if image == 0 {
+		return 0
+	}
+	size := objc.Send[cgSize](image, selSize)
+	image.Send(selRelease)
+	handler := objc.NewBlock(func(_ objc.Block, _ cgSize) objc.ID {
+		return newImage(pic).Send(selAutorelease)
+	})
+	defer handler.Release()
+	return objc.ID(objc.GetClass("MPMediaItemArtwork")).Send(selAlloc).Send(selInitWithBounds, size, handler)
+}
+
+// ! newImage is a retained NSImage of pic, or 0 when AppKit can't read it.
+func newImage(pic []byte) objc.ID {
+	data := objc.ID(objc.GetClass("NSData")).Send(selDataWithBytes, &pic[0], uint(len(pic)))
+	runtime.KeepAlive(pic)
+	if data == 0 {
+		return 0
+	}
+	return objc.ID(objc.GetClass("NSImage")).Send(selAlloc).Send(selInitWithData, data)
 }
 
 // ! Main runs run while it serves the main thread's run loop, where MediaPlayer delivers the

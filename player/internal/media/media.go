@@ -43,11 +43,19 @@ type Event struct {
 	At      float64
 }
 
-// ! Info is the track shown as Now Playing.
+// ! Info is the track shown as Now Playing. Artwork is the cover as JPEG or PNG bytes, nil for
+// ! none. A Center compares it by identity, so a track's Info keeps the same slice, and a new
+// ! slice means a new cover.
 type Info struct {
 	Title, Artist     string
 	Duration, Elapsed float64
 	Playing           bool
+	Artwork           []byte
+}
+
+// ! SameArtwork says whether a and b are the same cover slice, or both none.
+func SameArtwork(a, b []byte) bool {
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
 }
 
 // ! Field is one entry of the Now Playing dictionary, keyed by the name of its MediaPlayer
