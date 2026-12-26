@@ -1,14 +1,81 @@
 package ui
 
+import "math"
+
 // ! masks is how many band masks there are: bit 4 is the low band, 2 the mid and 1 the high.
 const masks = 8
 
 // ! bandColors are the bands' own colors in OKLCH, low first: blue, orange and a warm near-white.
 var bandColors = [3]lch{{0.52, 0.22, 262}, {0.79, 0.17, 70}, {0.97, 0.015, 95}}
 
-var bandLabs = func() (out [3]lab) {
+// ! tint is a color mixed from the bands in OKLab, with rel the mean of their relative chroma.
+type tint struct {
+	lab
+	rel float64
+}
+
+// ! bandTints are the bands' colors as tints.
+var bandTints = func() (out [3]tint) {
 	for b, c := range bandColors {
-		out[b] = c.lab()
+		out[b] = tint{c.lab(), c.swatch().rel}
+	}
+	return out
+}()
+
+// ! blend returns the mean of the bands in mask m, each weighted by w.
+func blend(m int, w *[3]float64) tint {
+	var sum tint
+	var total float64
+	for b, t := range bandTints {
+		if m&(4>>b) == 0 {
+			continue
+		}
+		sum.l += w[b] * t.l
+		sum.a += w[b] * t.a
+		sum.b += w[b] * t.b
+		sum.rel += w[b] * t.rel
+		total += w[b]
+	}
+	return tint{lab{sum.l / total, sum.a / total, sum.b / total}, sum.rel / total}
+}
+
+// ! chromaKeep is how much of the relative chroma a blend loses, against its bands' mean, swatch gives back. Blue and
+// ! orange are nearly opposite in OKLab and would cancel toward gray.
+const chromaKeep = 0.8
+
+// ! swatch returns t with the chroma its blend lost mostly restored, in the blend's hue.
+func (t tint) swatch() swatch {
+	s := t.lch().swatch()
+	s.rel = min(1, s.rel+chromaKeep*max(0, t.rel-s.rel))
+	return s
+}
+
+// ! hued returns t's swatch with its hue in degrees, ready to lean toward another.
+func (t tint) hued() hued {
+	return hued{t.swatch(), t.lch().h}
+}
+
+// ! hued is a swatch with its hue in degrees.
+type hued struct {
+	swatch
+	h float64
+}
+
+// ! toward returns c moved f of the way to d in lightness, relative chroma and hue, turning hue the short way around.
+func (c hued) toward(d hued, f float64) swatch {
+	return swatch{l: c.l + (d.l-c.l)*f, rel: c.rel + (d.rel-c.rel)*f, hue: newHue(c.h + math.Remainder(d.h-c.h, 360)*f)}
+}
+
+// ! maskPull is how far each mask's color leans from its column's color toward the even blend of the bands it holds,
+// ! so the masks inside a cell stay apart and band boundaries read inside the wave. A mask leans in hue rather than
+// ! across OKLab, so leaning toward a band opposite its column turns it violet or red rather than gray.
+const maskPull = 0.4
+
+// ! evenBlends holds, for each mask, the even blend of the bands it holds.
+var evenBlends = func() (out [masks]hued) {
+	even := [3]float64{1, 1, 1}
+	for m := 1; m < masks; m++ {
+		out[m] = blend(m, &even).hued()
 	}
 	return out
 }()
@@ -23,9 +90,11 @@ const (
 // ! palette holds one column's color for each band mask.
 type palette [masks]swatch
 
-// ! mix returns the palette of a column from the bands of its sub columns. Each mask's color is the bands it holds
-// ! mixed in OKLab, each weighted by how loud it is in the column, so a band that dominates the column dominates
-// ! its color while the masks still differ by which bands they hold.
+// ! mix returns the palette of a column from the bands of its sub columns. The column's color blends all three bands,
+// ! each weighted by its power, the square of its loudness anywhere in the column, so the band that dominates the
+// ! column dominates its color. Every cell then carries the column's character whatever its height: a bass hit runs
+// ! cool to its tips and a bright one runs pale. Each mask leans from there by maskPull toward the even blend of the
+// ! bands it holds.
 func mix(bands [][3]float64) (p palette) {
 	var loud [3]float64
 	for _, s := range bands {
@@ -33,22 +102,13 @@ func mix(bands [][3]float64) (p palette) {
 			loud[b] = max(loud[b], v)
 		}
 	}
+	var power [3]float64
+	for b, v := range loud {
+		power[b] = v*v + 1e-6 // the floor keeps a silent column from weighing nothing
+	}
+	column := blend(masks-1, &power).hued()
 	for m := 1; m < masks; m++ {
-		var sum lab
-		var total float64
-		for b, c := range bandLabs {
-			if m&(4>>b) == 0 {
-				continue
-			}
-			// A band in a mask is louder than some level in the column, but a floor keeps a silent one from
-			// leaving the mask with no color.
-			w := loud[b] + 1e-6
-			sum.l += w * c.l
-			sum.a += w * c.a
-			sum.b += w * c.b
-			total += w
-		}
-		p[m] = lab{sum.l / total, sum.a / total, sum.b / total}.lch().swatch()
+		p[m] = column.toward(evenBlends[m], maskPull)
 	}
 	return p
 }

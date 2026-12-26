@@ -18,24 +18,91 @@ func column(low, mid, high float64) [][3]float64 {
 	return out
 }
 
-func TestMixWeighsBandsByLoudness(t *testing.T) {
-	const both = 4 | 2
-	loudLow, loudMid := mix(column(100, 20, 10)), mix(column(20, 100, 10))
-	low, mid := bandLabs[0], bandLabs[1]
-	if a := loudLow[both].lab(); distance(a, low) >= distance(a, mid) {
-		t.Errorf("a loud low band under a quiet mid mixes to %+v, nearer orange than blue", a)
+func TestColumnColorFollowsItsLoudestBand(t *testing.T) {
+	low, mid := bandColors[0].lab(), bandColors[1].lab()
+	if a := mix(column(100, 30, 10))[7].lab(); distance(a, low) >= distance(a, mid) {
+		t.Errorf("a column with a loud low band is %+v, nearer orange than blue", a)
 	}
-	if a := loudMid[both].lab(); distance(a, mid) >= distance(a, low) {
-		t.Errorf("a loud mid band over a quiet low mixes to %+v, nearer blue than orange", a)
+	if a := mix(column(30, 100, 10))[7].lab(); distance(a, mid) >= distance(a, low) {
+		t.Errorf("a column with a loud mid band is %+v, nearer blue than orange", a)
 	}
-	even := mix(column(50, 50, 50))[both].lab()
-	if d := distance(even, lab{(low.l + mid.l) / 2, (low.a + mid.a) / 2, (low.b + mid.b) / 2}); d > 0.02 {
-		t.Errorf("even bands mix %v from halfway between blue and orange", d)
+}
+
+// tip paints mask m as the top cell of a mirrored wave twelve rows high, in a column of the given bands.
+func tip(m int, bands [][3]float64) lch {
+	rows := blank(1, 12)
+	rows[0][0] = cell{ch: '█', fg: color(m)}
+	paint(rows, []palette{mix(bands)}, true, -1)
+	return rows[0][0].fg.lab().lch()
+}
+
+func TestTipsFollowTheColumn(t *testing.T) {
+	const mid = 2
+	bassy, bright := tip(mid, column(120, 60, 10)), tip(mid, column(20, 60, 120))
+	if gap := hueGap(bassy.h, bright.h); gap < 20 {
+		t.Errorf("the same tip is hue %v in a bass-heavy column and %v in a bright one", bassy.h, bright.h)
 	}
-	for b, m := range []int{4, 2, 1} {
-		if d := distance(loudLow[m].lab(), bandLabs[b]); d > 0.02 {
-			t.Errorf("mask %d alone is %v from its band's color", m, d)
+	blue := bandColors[0].h
+	if hueGap(bassy.h, blue) >= hueGap(bright.h, blue) {
+		t.Errorf("the tip of a bass-heavy column, hue %v, is no nearer blue than a bright one's, %v", bassy.h, bright.h)
+	}
+	if bright.l <= bassy.l {
+		t.Errorf("the tip of a bright column, lightness %v, is no lighter than a bass-heavy one's, %v", bright.l, bassy.l)
+	}
+}
+
+// loudnesses are the band loudnesses the palette tests sweep.
+var loudnesses = []float64{0, 5, 20, 40, 60, 80, 100, 127}
+
+func TestMasksInACellStayApart(t *testing.T) {
+	for _, lo := range loudnesses {
+		for _, mi := range loudnesses {
+			for _, hi := range loudnesses {
+				p, loud := mix(column(lo, mi, hi)), [3]float64{lo, mi, hi}
+				for m := 1; m < masks; m++ {
+					for n := m + 1; n < masks; n++ {
+						// A mask can only hold bands the column holds.
+						present := true
+						for b := range loud {
+							present = present && ((m|n)&(4>>b) == 0 || loud[b] > 0)
+						}
+						if d := distance(p[m].lab(), p[n].lab()); present && d < 0.012 {
+							t.Errorf("bands %v: masks %d and %d are %v apart", loud, m, n, d)
+						}
+					}
+				}
+			}
 		}
+	}
+	// In a column whose bands all sound, each mask is well apart from the next one in from the tip.
+	p := mix(column(90, 110, 50))
+	for _, pair := range [][2]int{{2, 6}, {6, 7}, {4, 6}} {
+		if d := distance(p[pair[0]].lab(), p[pair[1]].lab()); d < 0.03 {
+			t.Errorf("masks %d and %d are %v apart", pair[0], pair[1], d)
+		}
+	}
+}
+
+func TestMixesKeepChroma(t *testing.T) {
+	for _, lo := range loudnesses {
+		for _, mi := range loudnesses {
+			for _, hi := range loudnesses {
+				p := mix(column(lo, mi, hi))
+				for m := 1; m < masks; m++ {
+					floor := 0.25 // the high band is near white
+					if m&1 == 0 {
+						floor = 0.45
+					}
+					if rel := p[m].rel; rel < floor {
+						t.Errorf("bands %v %v %v: mask %d has relative chroma %v", lo, mi, hi, m, rel)
+					}
+				}
+			}
+		}
+	}
+	// Blue and orange, nearly opposite in OKLab, would cancel to gray mixed evenly there.
+	if c := mix(column(60, 60, 0))[4|2].lab().lch().c; c < 0.1 {
+		t.Errorf("even low and mid bands mix to chroma %v", c)
 	}
 }
 
