@@ -13,7 +13,7 @@ const (
 	fftSize   = 2048
 	fallTime  = 0.7 // seconds for a bar to fall from the top
 	peakTime  = 2.5
-	loudest   = -14.0 // dB that fill the display
+	loudest   = -8.0 // dB that fill the display
 	quietest  = -68.0
 	firstBand = 50.0
 	lastBand  = 16000.0
