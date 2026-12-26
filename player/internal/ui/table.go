@@ -858,6 +858,7 @@ func (t *Table) Frame() Frame {
 		}
 		c.put(rows[1], name, tint)
 	}
+	edge := t.Width - t.barWidth()
 	playing := t.playingTrack()
 	for y := range min(t.rows(), len(t.shown)-t.offset) {
 		row, e := rows[tableTop+y], t.shown[t.offset+y]
@@ -901,7 +902,7 @@ func (t *Table) Frame() Frame {
 			tint = selection
 		}
 		// ! The edge columns keep no background, which Rex would spill into the pane's padding.
-		for x := 1; x < t.Width-t.barWidth(); x++ {
+		for x := 1; x < edge; x++ {
 			row[x].bg = tint
 		}
 	}
