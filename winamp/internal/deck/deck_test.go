@@ -144,6 +144,21 @@ func TestShufflePlaysEveryTrackOnce(t *testing.T) {
 	}
 }
 
+func TestShuffleGoesOnFromAChosenTrack(t *testing.T) {
+	r := newRig(t, "", 10)
+	r.ToggleShuffle()
+	r.PlayTrack(r.index(r.order[8]))
+	r.wait()
+	seen := map[int]bool{}
+	for r.State() == Playing {
+		seen[r.Current] = true
+		r.end()
+	}
+	if len(seen) != 10 {
+		t.Errorf("played %d of 10 tracks", len(seen))
+	}
+}
+
 func TestMoveAndRemoveKeepTheCurrentTrack(t *testing.T) {
 	r := newRig(t, "", 5)
 	r.PlayTrack(2)

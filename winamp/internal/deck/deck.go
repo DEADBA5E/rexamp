@@ -345,9 +345,14 @@ func (d *Deck) start(pcm []byte) error {
 
 // PlayTrack starts a track of the playlist.
 func (d *Deck) PlayTrack(i int) {
-	if i >= 0 && i < len(d.Tracks) {
-		d.load(i, 0, false)
+	if i < 0 || i >= len(d.Tracks) {
+		return
 	}
+	// ! Shuffle goes on from a chosen track through all the others.
+	if at := slices.Index(d.order, d.Tracks[i].ID); d.Shuffle {
+		d.order = slices.Concat(d.order[at:], d.order[:at])
+	}
+	d.load(i, 0, false)
 }
 
 // Play resumes a paused track, and starts any other from its beginning.
