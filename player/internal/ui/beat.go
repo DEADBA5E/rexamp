@@ -48,13 +48,14 @@ type beat struct {
 	strength float64
 }
 
-// ! beatGrid is the beats of one track, kept between frames. The wave a track plays from may arrive after the track
-// ! opens, so the grid is found again when the wave or the track's own beats change.
+// ! beatGrid is the beats of one track and the glow of its swells, kept between frames. The wave a track plays from
+// ! may arrive after the track opens, so both are found again when the wave or the track's own beats change.
 type beatGrid struct {
 	wave  *wave.Wave
 	given int
 	found bool
 	beats []beat
+	glow  []float32
 }
 
 // ! beats returns the track's own beat grid, or one estimated from its wave when it has none, each beat weighed by
@@ -71,6 +72,7 @@ func (m *Model) beats() []beat {
 		given, estimated = estimateBeats(g.wave), true
 	}
 	g.beats, _ = weighBeats(g.wave, given, estimated)
+	g.glow = swells(g.wave, g.beats)
 	return g.beats
 }
 

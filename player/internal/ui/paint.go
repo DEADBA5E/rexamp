@@ -129,6 +129,9 @@ const (
 	// ! and flashVivid how much relative chroma it adds on either side.
 	flashLift  = 0.6
 	flashVivid = 0.3
+	// ! glowTone and glowVivid are flashLift and flashVivid for the slow glow of music with no clear beat.
+	glowTone  = 0.45
+	glowVivid = 0.15
 	// ! aheadLift is flashLift for the part not yet played. That part is lit near the peak already, so it lifts more
 	// ! of the little way left to show as plainly.
 	aheadLift = 0.9
@@ -282,31 +285,39 @@ func (t tone) on(g *ground, k *ink, inHalo bool, shade float64) color {
 
 // ! paint colors the cells of rows, whose fg and bg hold band masks, from each column's palette, in the tone
 // ! waveTone gives each column. A mirrored wave's lower half is drawn again from its upper half.
-func paint(rows [][]cell, pals []palette, mirrored bool, head int, flash float64) {
+func paint(rows [][]cell, pals []palette, mirrored bool, head int, flash, glow float64) {
 	if len(rows) == 0 || mirrored && len(rows) < 2 {
 		return
 	}
 	width := min(len(rows[0]), len(pals))
-	tones := waveTones{head: head, flash: flash, reach: flashReach(width)}
+	tones := waveTones{head: head, flash: flash, glow: glow, reach: flashReach(width), glowReach: max(12, width/4)}
 	for x := range width {
 		paintColumn(rows, x, tones.at(x), &pals[x], mirrored)
 	}
 }
 
 // ! waveTones gives each column of the main view its tone around the playhead at head: reach is how many columns
-// ! the flash spans on each side.
+// ! the flash spans on each side, and glowReach the glow.
 type waveTones struct {
-	head  int
-	flash float64
-	reach int
+	head             int
+	flash, glow      float64
+	reach, glowReach int
 }
 
-// ! at returns the tone of column x.
+// ! at returns the tone of column x: toneAt's, lifted further by the glow.
 func (w *waveTones) at(x int) tone {
-	return toneAt(x, w.head, w.flash, w.reach)
+	t := toneAt(x, w.head, w.flash, w.reach)
+	if w.glow > 0 && w.head >= 0 && x != w.head && x > w.head-w.glowReach && x < w.head+w.glowReach {
+		// ! The glow is a cosine bell around the playhead, lifting both sides the same way the flash does: it raises
+		// ! contrast against each background, so it fades toward either one at the bell's edges.
+		near := (1 + math.Cos(math.Pi*float64(x-w.head)/float64(w.glowReach))) / 2
+		t.lift = min(1, t.lift+glowTone*w.glow*near)
+		t.vivid += glowVivid * w.glow * near
+	}
+	return t
 }
 
-// ! The tones of a column with no flash on it: played before the playhead, and ahead from it on.
+// ! The tones of a column with no flash or glow on it: played before the playhead, and ahead from it on.
 var (
 	playedTone = tone{keep: playedKeep}
 	aheadTone  = tone{keep: 1}

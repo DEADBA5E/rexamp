@@ -124,7 +124,7 @@ func (m *Model) Frame() Frame {
 
 	main := rows[l.main : l.main+l.mainRows]
 	if m.Track.Wave != nil {
-		m.wave(main, start, perColumn, head, m.flash(pos))
+		m.wave(main, start, perColumn, head, m.flash(pos), m.glow(pos))
 	}
 	m.downbeats(main, start, perColumn)
 	for _, row := range main {
@@ -323,16 +323,16 @@ func sweep(in [][3]float64, r int, grow bool) [][3]float64 {
 	return out
 }
 
-// ! wave draws the main view's wave in rows, painted around the playhead at head. A column with no flash on it comes
-// ! from the view's still wave; the rest are painted again.
-func (m *Model) wave(rows [][]cell, start, perColumn float64, head int, flash float64) {
+// ! wave draws the main view's wave in rows, painted around the playhead at head. A column with no flash or glow on
+// ! it comes from the view's still wave; the rest are painted again.
+func (m *Model) wave(rows [][]cell, start, perColumn float64, head int, flash, glow float64) {
 	if len(rows) < 2 {
 		return
 	}
 	s := m.stillWave(len(rows), start, perColumn)
 	pals := m.mainRead.palettes()
 	width := min(m.Width, len(pals))
-	tones := waveTones{head: head, flash: flash, reach: flashReach(width)}
+	tones := waveTones{head: head, flash: flash, glow: glow, reach: flashReach(width), glowReach: max(12, width/4)}
 	for x := range width {
 		t, from := tones.at(x), s.shaped
 		switch t {
@@ -355,9 +355,9 @@ func (m *Model) wave(rows [][]cell, start, perColumn float64, head int, flash fl
 	}
 }
 
-// ! still is the main view's wave shaped, and painted whole in each tone a column takes with no flash on it. It is
-// ! kept while the view, its height and its gain stay, so most frames shape and paint only the columns around the
-// ! playhead.
+// ! still is the main view's wave shaped, and painted whole in each tone a column takes with no flash or glow on it.
+// ! It is kept while the view, its height and its gain stay, so most frames shape and paint only the columns around
+// ! the playhead.
 type still struct {
 	wave                  *wave.Wave
 	start, step, gain     float64
@@ -415,7 +415,7 @@ func (m *Model) overview(rows [][]cell, pos, total float64) {
 	perColumn := total / float64(m.Width)
 	head := min(int(pos/perColumn), m.Width-1)
 	m.shapeOverview(rows, perColumn)
-	paint(rows, m.overviewRead.palettes(), false, head, 0)
+	paint(rows, m.overviewRead.palettes(), false, head, 0, 0)
 	if head >= 0 {
 		for _, row := range rows {
 			row[head] = cell{ch: '┃', fg: red}
