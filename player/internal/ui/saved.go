@@ -17,8 +17,16 @@ type TableView struct {
 	Finding    bool         `json:"finding,omitempty"` // ! the search prompt is open
 	View       library.View `json:"view,omitempty"`
 	Cursor     Spot         `json:"cursor,omitzero"`
-	Row        int          `json:"row,omitempty"` // ! where the cursor is on screen, which sets the scroll
+	Top        Spot         `json:"top,omitzero"`     // ! the first row in view
+	Offset     int          `json:"offset,omitempty"` // ! the scroll in rows, for when the top track is gone
 	Marked     []Spot       `json:"marked,omitempty"`
+}
+
+// ! tablePin is a restored scroll. It holds, even with the cursor out of view, until the user moves, so the sizes a
+// ! block passes through while it opens don't scroll it.
+type tablePin struct {
+	top    Spot
+	offset int
 }
 
 // ! Spot is a track at a place in a playlist, which tells copies of one track apart.
@@ -33,8 +41,13 @@ func (t *Table) Saved() TableView {
 		v.Sort = string(rune(t.sort))
 	}
 	if t.cursor < len(t.shown) {
-		r := t.shown[t.cursor]
-		v.Cursor, v.Row = Spot{r.ID, r.number}, t.cursor-t.offset
+		v.Cursor = t.spot(t.cursor)
+	}
+	switch {
+	case t.pinned != nil:
+		v.Top, v.Offset = t.pinned.top, t.pinned.offset
+	case t.offset < len(t.shown):
+		v.Top, v.Offset = t.spot(t.offset), t.offset
 	}
 	for _, r := range t.shown {
 		if t.marked[r.number] {
@@ -43,6 +56,8 @@ func (t *Table) Saved() TableView {
 	}
 	return v
 }
+
+func (t *Table) spot(i int) Spot { return Spot{t.shown[i].ID, t.shown[i].number} }
 
 // ! Restore applies a saved view once the playlist is open. Tracks that are gone are skipped, and a cursor on one
 // ! goes to the top.
@@ -60,12 +75,29 @@ func (t *Table) Restore(v TableView) {
 	t.shown = nil
 	t.refresh()
 	t.cursor = max(0, t.locate(v.Cursor))
-	t.offset = max(0, t.cursor-max(0, v.Row))
+	if v.Top != (Spot{}) || v.Offset > 0 {
+		t.pinned = &tablePin{v.Top, max(0, v.Offset)}
+	}
+	t.scroll()
 	for _, s := range v.Marked {
 		if i := t.locate(s); i >= 0 {
 			t.mark(t.shown[i].number)
 		}
 	}
+}
+
+// ! scroll keeps the cursor in view, or holds a restored scroll.
+func (t *Table) scroll() {
+	if t.pinned == nil {
+		t.offset = max(0, min(t.offset, t.cursor, len(t.shown)-t.rows()))
+		t.offset = max(t.offset, t.cursor-t.rows()+1)
+		return
+	}
+	t.offset = t.pinned.offset
+	if i := t.locate(t.pinned.top); i >= 0 {
+		t.offset = i
+	}
+	t.offset = max(0, min(t.offset, len(t.shown)-t.rows()))
 }
 
 // ! locate finds the row of a spot, or else the first copy of its track.
@@ -82,7 +114,14 @@ func (t *Table) locate(s Spot) int {
 // ! TreeView is where a tree's cursor is, kept so a restart can put it back.
 type TreeView struct {
 	Cursor TreeSpot `json:"cursor,omitzero"`
-	Row    int      `json:"row,omitempty"` // ! where the cursor is on screen, which sets the scroll
+	Top    TreeSpot `json:"top,omitzero"`     // ! the first row in view
+	Offset int      `json:"offset,omitempty"` // ! the scroll in rows, for when the top row is gone
+}
+
+// ! treePin is a restored scroll, held like a tablePin.
+type treePin struct {
+	top    TreeSpot
+	offset int
 }
 
 // ! TreeSpot is a row of the tree. List is the playlist's ID, or its name when it has none, and is empty on a folder.
@@ -101,22 +140,51 @@ func (t *Tree) spot(r treeRow) TreeSpot {
 }
 
 func (t *Tree) Saved() TreeView {
-	if t.cursor >= len(t.rows) {
-		return TreeView{}
+	var v TreeView
+	if t.cursor < len(t.rows) {
+		v.Cursor = t.spot(t.rows[t.cursor])
 	}
-	return TreeView{Cursor: t.spot(t.rows[t.cursor]), Row: t.cursor - t.offset}
+	switch {
+	case t.pinned != nil:
+		v.Top, v.Offset = t.pinned.top, t.pinned.offset
+	case t.offset < len(t.rows):
+		v.Top, v.Offset = t.spot(t.rows[t.offset]), t.offset
+	}
+	return v
 }
 
 // ! Restore applies a saved view once the playlists are loaded. A playlist that is gone or folded away leaves the
 // ! cursor on its folder, and one outside any folder leaves the cursor where it is.
 func (t *Tree) Restore(v TreeView) {
-	i := slices.IndexFunc(t.rows, func(r treeRow) bool { return t.spot(r) == v.Cursor })
-	if i < 0 && v.Cursor.Folder != "" {
-		i = slices.Index(t.rows, treeRow{v.Cursor.Folder, -1})
+	if i := t.locate(v.Cursor); i >= 0 {
+		t.cursor = i
 	}
-	if i >= 0 {
-		t.cursor, t.offset = i, max(0, i-max(0, v.Row))
+	if v.Top != (TreeSpot{}) || v.Offset > 0 {
+		t.pinned = &treePin{v.Top, max(0, v.Offset)}
 	}
+	t.scroll()
+}
+
+func (t *Tree) locate(s TreeSpot) int {
+	i := slices.IndexFunc(t.rows, func(r treeRow) bool { return t.spot(r) == s })
+	if i < 0 && s.Folder != "" {
+		i = slices.Index(t.rows, treeRow{s.Folder, -1})
+	}
+	return i
+}
+
+// ! scroll keeps the cursor in view, or holds a restored scroll.
+func (t *Tree) scroll() {
+	if t.pinned == nil {
+		t.offset = max(0, min(t.offset, t.cursor, len(t.rows)-t.visible()))
+		t.offset = max(t.offset, t.cursor-t.visible()+1)
+		return
+	}
+	t.offset = t.pinned.offset
+	if i := t.locate(t.pinned.top); i >= 0 {
+		t.offset = i
+	}
+	t.offset = max(0, min(t.offset, len(t.rows)-t.visible()))
 }
 
 // ! PlayerView is how a player shows its track, kept so a restart can put it back.

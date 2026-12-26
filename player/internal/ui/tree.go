@@ -31,6 +31,7 @@ type Tree struct {
 	closed          map[string]bool
 	rows            []treeRow
 	cursor, offset  int
+	pinned          *treePin
 	helpOpen        bool
 }
 
@@ -42,9 +43,12 @@ func (t *Tree) Load(lists []library.Playlist) {
 	}
 	t.lists = withArchive(lists)
 	t.build()
+	// ! Keeping the cursor on its playlist is no move of the user's, so a restored scroll stays.
+	pinned := t.pinned
 	if id != "" {
 		t.Reveal(id)
 	}
+	t.pinned = pinned
 }
 
 // ! withArchive adds the archived tracks as a playlist, after the others that are outside a folder. Starred and Best are
@@ -102,7 +106,7 @@ func (t *Tree) Select(id string) {
 	if t.closed[row.folder] {
 		row.list = -1
 	}
-	t.cursor = max(0, slices.Index(t.rows, row))
+	t.cursor, t.pinned = max(0, slices.Index(t.rows, row)), nil
 }
 
 func (t *Tree) current() treeRow {
@@ -202,7 +206,7 @@ func (t *Tree) next() TreeAction {
 }
 
 func (t *Tree) Handle(e Event) TreeAction {
-	t.Message, t.Notice = "", ""
+	t.Message, t.Notice, t.pinned = "", "", nil
 	row := t.current()
 	switch e.Kind {
 	case Up, WheelUp:
@@ -291,8 +295,7 @@ func (t *Tree) Frame() Frame {
 		}
 		return rows
 	}
-	t.offset = max(0, min(t.offset, t.cursor, len(t.rows)-t.visible()))
-	t.offset = max(t.offset, t.cursor-t.visible()+1)
+	t.scroll()
 
 	sets, done := 0, 0
 	for _, p := range t.lists {
