@@ -39,10 +39,11 @@ rex block new noah.wave.tree '{"path":"/music/library.cdb"}'
 ```
 
 1. **Blocks.** `rex/wave.lua` tells Rex about the three blocks. All of them talk to one background program, `wave serve`, which draws them. It starts `wave audio`, which plays the sound and keeps playing for a few seconds when `wave serve` stops, so a restarted `wave serve` takes the music over without a gap. `wave -inprocess serve` plays in `wave serve` itself.
-2. **Audio.** `ffmpeg` decodes the file, so any format it knows will play.
-3. **Waveform.** If a `.cdb` library above the file lists it, the waveform, beats, cues and phrases come from there. Otherwise the waveform is computed from the audio.
-4. **Library.** The library block lists a `.cdb` file's tracks and sorts them by BPM or key. Drag tracks between blocks to build a playlist. Changes are saved straight away.
-5. **Sets.** The sets block walks through the playlists one by one, to star or archive every track.
+2. **Media keys.** On macOS, `wave audio` takes the play, pause, next and previous keys, headphone buttons and the Now Playing controls, and shows the track in Now Playing. They drive the player used last. Elsewhere there is no such integration.
+3. **Audio.** `ffmpeg` decodes the file, so any format it knows will play.
+4. **Waveform.** If a `.cdb` library above the file lists it, the waveform, beats, cues and phrases come from there. Otherwise the waveform is computed from the audio.
+5. **Library.** The library block lists a `.cdb` file's tracks and sorts them by BPM or key. Drag tracks between blocks to build a playlist. Changes are saved straight away.
+6. **Sets.** The sets block walks through the playlists one by one, to star or archive every track.
 
 [docs/keys.md](docs/keys.md) lists every key. The player block also has the methods `open`, `seek`, `toggle`, `play`, `pause` and `status`. `play` and `pause` set the state, so a script and a person cannot undo each other:
 
@@ -61,3 +62,5 @@ go test ./...
 go build -o wave .
 pkill -f 'wave serve'   # the plugin restarts it with the new build, and the music plays on
 ```
+
+`WAVE_MEDIA_TEST=1 go test ./internal/media` registers with the real MediaPlayer framework, which makes the test process a media key target while it runs, so plain `go test` skips it.

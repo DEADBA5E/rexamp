@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"rex-wave/internal/audio"
+	"rex-wave/internal/media"
 )
 
 type fakeOutput struct {
@@ -268,5 +269,187 @@ func TestPlayersIndependent(t *testing.T) {
 	}
 	if _, err := c.Open(t.Context(), "c", "missing", OpenOptions{}); err == nil {
 		t.Error("opening a missing file worked")
+	}
+}
+
+// ! fakeMedia is a media.Center that records what the audio process publishes.
+type fakeMedia struct {
+	mu        sync.Mutex
+	handle    func(media.Event) bool
+	published []*media.Info
+}
+
+func (f *fakeMedia) Start(handle func(media.Event) bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.handle = handle
+	return nil
+}
+
+func (f *fakeMedia) Publish(info *media.Info) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.published = append(f.published, info)
+}
+
+func (f *fakeMedia) press(c media.Command, at float64) bool {
+	f.mu.Lock()
+	handle := f.handle
+	f.mu.Unlock()
+	return handle(media.Event{Command: c, At: at})
+}
+
+// ! waitShown waits for the last info published to satisfy ok.
+func (f *fakeMedia) waitShown(t *testing.T, what string, ok func(*media.Info) bool) *media.Info {
+	t.Helper()
+	for range 100 {
+		f.mu.Lock()
+		var last *media.Info
+		n := len(f.published)
+		if n > 0 {
+			last = f.published[n-1]
+		}
+		f.mu.Unlock()
+		if n > 0 && ok(last) {
+			return last
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("Now Playing never showed %s", what)
+	return nil
+}
+
+func TestMediaCommandsDriveTheActivePlayer(t *testing.T) {
+	sock := socket(t)
+	m := &fakeMedia{}
+	start(t, Config{Socket: sock, Media: m})
+	c := NewClient(sock, nil)
+	a, err := c.Open(t.Context(), "a", "a.flac", OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := c.Open(t.Context(), "b", "b.flac", OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.press(media.Toggle, 0) {
+		t.Error("toggled with no active player")
+	}
+	if err := c.Activate("b"); err != nil {
+		t.Fatal(err)
+	}
+	if !m.press(media.Play, 0) || !m.press(media.Play, 0) {
+		t.Fatal("play did nothing")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if !b.Playing() || a.Playing() {
+		t.Errorf("after play: a playing %v, b playing %v", a.Playing(), b.Playing())
+	}
+	m.press(media.Seek, 7)
+	m.press(media.Pause, 0)
+	time.Sleep(200 * time.Millisecond)
+	if b.Playing() || b.Position() < 7 || b.Position() > 8 {
+		t.Errorf("after seek and pause: b playing %v at %.2f", b.Playing(), b.Position())
+	}
+	m.press(media.Toggle, 0)
+	time.Sleep(200 * time.Millisecond)
+	if !b.Playing() || a.Playing() {
+		t.Errorf("after toggle: a playing %v, b playing %v", a.Playing(), b.Playing())
+	}
+
+	for _, tt := range []struct {
+		command media.Command
+		want    int
+	}{{media.Next, 1}, {media.Previous, -1}} {
+		if !m.press(tt.command, 0) {
+			t.Errorf("%v was not taken", tt.command)
+		}
+		select {
+		case s := <-c.Steps():
+			if s != (Step{Player: "b", Direction: tt.want}) {
+				t.Errorf("%v sent %+v", tt.command, s)
+			}
+		case <-time.After(time.Second):
+			t.Errorf("%v reached no client", tt.command)
+		}
+	}
+}
+
+func TestMediaWithoutAClient(t *testing.T) {
+	sock := socket(t)
+	m := &fakeMedia{}
+	start(t, Config{Socket: sock, Media: m})
+	c := NewClient(sock, nil)
+	if err := c.Activate("block"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Open(t.Context(), "block", "a.flac", OpenOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	drop(c)
+	time.Sleep(100 * time.Millisecond)
+	if m.press(media.Next, 0) || m.press(media.Previous, 0) {
+		t.Error("next or previous was taken with no client to step")
+	}
+	if !m.press(media.Play, 0) {
+		t.Error("play did nothing without a client")
+	}
+	m.waitShown(t, "the player playing", func(i *media.Info) bool { return i != nil && i.Playing })
+}
+
+func TestNowPlaying(t *testing.T) {
+	sock := socket(t)
+	c := NewClient(sock, nil)
+	// ! Named before the audio process runs, the active player reaches it as the client connects.
+	if err := c.Activate("block"); err != nil {
+		t.Fatal(err)
+	}
+	m := &fakeMedia{}
+	start(t, Config{Socket: sock, Media: m})
+	p, err := c.Open(t.Context(), "block", "a.flac", OpenOptions{Title: "Title", Artist: "Artist"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.waitShown(t, "the paused track", func(i *media.Info) bool {
+		return i != nil && i.Title == "Title" && i.Artist == "Artist" && i.Duration == 20 && !i.Playing
+	})
+	p.Toggle()
+	m.waitShown(t, "the track playing", func(i *media.Info) bool { return i != nil && i.Playing })
+	p.Seek(12)
+	m.waitShown(t, "the new position", func(i *media.Info) bool { return i != nil && i.Elapsed >= 12 && i.Elapsed < 13 })
+	m.mu.Lock()
+	n := len(m.published)
+	m.mu.Unlock()
+	time.Sleep(700 * time.Millisecond)
+	if m.mu.Lock(); len(m.published) != n {
+		t.Errorf("published %d more times while the track played on", len(m.published)-n)
+	}
+	m.mu.Unlock()
+	if _, err := c.Open(t.Context(), "block", "b.flac", OpenOptions{Title: "Other"}); err != nil {
+		t.Fatal(err)
+	}
+	m.waitShown(t, "the next track", func(i *media.Info) bool { return i != nil && i.Title == "Other" && i.Artist == "" })
+	c.Close("block")
+	m.waitShown(t, "nothing", func(i *media.Info) bool { return i == nil })
+}
+
+func TestActiveWithoutMedia(t *testing.T) {
+	sock := socket(t)
+	start(t, Config{Socket: sock})
+	c := NewClient(sock, nil)
+	p, err := c.Open(t.Context(), "block", "a.flac", OpenOptions{Title: "Title"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Activate("block"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Toggle(); err != nil || !p.Playing() {
+		t.Errorf("toggle: err %v, playing %v", err, p.Playing())
+	}
+	select {
+	case s := <-c.Steps():
+		t.Errorf("a step %+v came without media controls", s)
+	case <-time.After(200 * time.Millisecond):
 	}
 }

@@ -20,6 +20,13 @@
 // ! Version changes only with the protocol or with how audio plays, so a rebuild of the UI alone
 // ! keeps the running audio process. Hello and quit stay the same in every version.
 // !
+// ! Media controls: the audio process registers with the system's media keys, headphone buttons
+// ! and Now Playing (package media). The UI tells it which player is active, the one the user used
+// ! last, with active, and opens each track with its title and artist. Play, pause and seeking act
+// ! on the active player in the audio process itself, and its Now Playing shows that player. Next
+// ! and previous need the UI's queue, so the audio process pushes them to the active player's
+// ! client as a remote message, and does nothing with them while that player has no client.
+// !
 // ! The waveform: the audio process has the decoded samples, so it computes the bands from them
 // ! when the UI asks, and sends them once with the open reply, about 450 bytes a second of audio.
 // ! Decoding a second time in the UI would double the ffmpeg work and briefly the memory, about
@@ -34,7 +41,7 @@ import (
 )
 
 // ! Version is the protocol version, which a client and an audio process must share.
-const Version = 1
+const Version = 2
 
 const (
 	// ! Grace is how long a player outlives its client, for a restarted UI to attach to it.
@@ -53,6 +60,9 @@ type request struct {
 	Volume float64 `json:"volume,omitempty"`
 	Wave   bool    `json:"wave,omitempty"`
 	Attach bool    `json:"attach,omitempty"`
+	// ! Title and Artist are sent with open, for Now Playing.
+	Title  string `json:"title,omitempty"`
+	Artist string `json:"artist,omitempty"`
 	// ! Version is sent with hello.
 	Version int `json:"version,omitempty"`
 }
@@ -72,7 +82,8 @@ type waveData struct {
 	Rate  float64 `json:"rate"`
 }
 
-// ! message is a reply when Re is set, and otherwise a player's State pushed by the audio process.
+// ! message is a reply when Re is set, and otherwise pushed by the audio process: a player's
+// ! State, or a Remote command for the player.
 type message struct {
 	Re       int64     `json:"re,omitempty"`
 	Error    string    `json:"error,omitempty"`
@@ -82,6 +93,7 @@ type message struct {
 	State    *State    `json:"state,omitempty"`
 	Wave     *waveData `json:"wave,omitempty"`
 	Attached bool      `json:"attached,omitempty"`
+	Remote   string    `json:"remote,omitempty"` // ! "next" or "previous"
 }
 
 // ! Dir is the private directory that holds the socket, its lock and the audio process's log.

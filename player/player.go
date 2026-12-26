@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"rex-wave/internal/audiod"
 	"rex-wave/internal/control"
 	"rex-wave/internal/library"
 	"rex-wave/internal/ui"
@@ -89,10 +90,10 @@ func (s *session) open(ctx context.Context, path string) error {
 	s.playing.Store(path)
 	s.model = &ui.Model{Track: track, Playlist: s.queue.Name, Loading: true, Paused: s.resume.paused, HelpOpen: s.model.HelpOpen, Shuffle: s.shuffle.on, Width: s.model.Width, Height: s.model.Height}
 	ctx, s.stop = context.WithCancel(ctx)
-	attach := s.reattach
+	o := audiod.OpenOptions{Wave: track.Wave == nil, Attach: s.reattach, Title: track.Title, Artist: track.Artist}
 	s.reattach = false
 	go func() {
-		d := s.audio.Open(ctx, s.id, path, track.Wave == nil, attach)
+		d := s.audio.Open(ctx, s.id, path, o)
 		select {
 		case s.ready <- d:
 		case <-ctx.Done():
@@ -338,6 +339,8 @@ type command struct {
 	Play    bool
 	// ! Shuffle is nil when the command leaves shuffle as it is.
 	Shuffle *bool
+	// ! Step is 1 for the next track and -1 for the previous, from the media controls.
+	Step int
 }
 
 func (s *session) clearMessage() {
@@ -358,6 +361,8 @@ func (s *session) apply(ctx context.Context, c command) error {
 		return s.open(ctx, c.Open)
 	case c.Skip:
 		return s.skip(ctx)
+	case c.Step != 0:
+		return s.step(ctx, c.Step)
 	case s.player == nil && c.Seek != nil:
 		s.resume.at = *c.Seek
 	case s.player == nil && c.Toggle:
