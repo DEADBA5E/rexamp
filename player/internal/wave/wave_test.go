@@ -48,12 +48,41 @@ func TestSpansMatchColumn(t *testing.T) {
 		{0, 0.1, 0.8}, {-1, 0.013, 0.104}, {20, 0.5, 4}, {30, 0.002, 0.016}, {33, 0.25, 2},
 		{5, 0.05, 0.003}, {7, 0.01, 0.001}, {2, 0.3, 0.1}, // narrower than one entry, and windows that skip ahead
 	} {
-		got := w.Spans(v.start, v.step, v.width, 200)
+		got, rms := w.Spans(v.start, v.step, v.width, 200)
 		for i, g := range got {
 			center := v.start + (float64(i)+0.5)*v.step
 			if want := w.Column(center-v.width/2, center+v.width/2); g != want {
 				t.Fatalf("%+v window %d: got %v, want %v", v, i, g, want)
 			}
+			want := w.RMS(center-v.width/2, center+v.width/2)
+			for b := range want {
+				if math.Abs(rms[i][b]-want[b]) > 1e-9 {
+					t.Fatalf("%+v window %d: RMS %v, want %v", v, i, rms[i], want)
+				}
+				if rms[i][b] > g[b]+1e-9 {
+					t.Fatalf("%+v window %d: RMS %v above the column's %v", v, i, rms[i], g)
+				}
+			}
 		}
+	}
+}
+
+func TestRMS(t *testing.T) {
+	steady := make([][3]uint8, 30)
+	for i := range steady {
+		steady[i] = [3]uint8{80, 40, 20}
+	}
+	w := New(steady, DetailRate)
+	if c, r := w.Column(0, 0.2), w.RMS(0, 0.2); c != r {
+		t.Errorf("a steady level reads %v as a column and %v as RMS", c, r)
+	}
+	spike := make([][3]uint8, 30)
+	for i := range spike {
+		spike[i] = [3]uint8{5, 5, 5}
+	}
+	spike[10] = [3]uint8{127, 127, 127}
+	w = New(spike, DetailRate)
+	if c, r := w.Column(0, 0.2), w.RMS(0, 0.2); r[0] > c[0]/2 {
+		t.Errorf("one spike over quiet entries reads %v as a column and %v as RMS, want RMS under half", c, r)
 	}
 }

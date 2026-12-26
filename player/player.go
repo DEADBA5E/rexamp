@@ -5,17 +5,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
 	"rex-wave/internal/audio"
+	"rex-wave/internal/audiod"
 	"rex-wave/internal/control"
+	"rex-wave/internal/latency"
 	"rex-wave/internal/library"
+	"rex-wave/internal/rhythm"
 	"rex-wave/internal/ui"
 	"rex-wave/internal/wave"
 )
@@ -42,48 +44,46 @@ func loadTrack(ctx context.Context, path, dbPath string) (*library.Track, error)
 var errNotListed = errors.New("no library lists this track, so it can't be starred or archived")
 
 type decoded struct {
-	path   string
-	player *audio.Player
-	wave   *wave.Wave
-	err    error
+	path     string
+	player   track
+	wave     *wave.Wave
+	attached bool
+	// ! beats finds the beats in the track's audio, wherever the audio was decoded. It is nil when nothing was.
+	beats func(ctx context.Context) (*rhythm.Grid, error)
+	err   error
+}
+
+// ! heard is the beats found in the audio of the track at path.
+type heard struct {
+	path string
+	grid *rhythm.Grid
 }
 
 type session struct {
-	dbPath   string
-	output   func() (*audio.Output, error)
+	dbPath string
+	audio  backend
+	// ! id names the player in the backend. While reattach is set, the next track opened may be
+	// ! the one the player still plays from before the helper restarted.
+	id       string
+	reattach bool
 	ready    chan decoded
+	heard    chan heard
 	model    *ui.Model
 	path     string
-	player   *audio.Player
+	player   track
 	stop     context.CancelFunc
 	playing  atomic.Value
 	resume   resume
 	queue    library.Queue
+	shuffle  shuffle
 	sounding bool
+	// ! wrote, if set, is told of each change the player makes to a library.
+	wrote func(path string)
 }
 
 type resume struct {
 	at     float64
 	paused bool
-}
-
-func (s *session) decode(ctx context.Context, path string, needWave bool) decoded {
-	d := decoded{path: path}
-	pcm, err := audio.Decode(ctx, path)
-	if err != nil {
-		d.err = err
-		return d
-	}
-	if needWave {
-		d.wave = wave.FromPCM(pcm, audio.SampleRate)
-	}
-	out, err := s.output()
-	if err != nil {
-		d.err = err
-		return d
-	}
-	d.player = out.Player(pcm)
-	return d
 }
 
 func (s *session) open(ctx context.Context, path string) error {
@@ -103,12 +103,30 @@ func (s *session) open(ctx context.Context, path string) error {
 	}
 	s.path, s.sounding = path, false
 	s.playing.Store(path)
-	s.model = &ui.Model{Track: track, Playlist: s.queue.Name, Loading: true, Paused: s.resume.paused, Width: s.model.Width, Height: s.model.Height}
+	s.model = &ui.Model{Track: track, Playlist: s.queue.Name, Loading: true, Paused: s.resume.paused, HelpOpen: s.model.HelpOpen, Shuffle: s.shuffle.on, Width: s.model.Width, Height: s.model.Height, Latency: s.model.Latency}
 	ctx, s.stop = context.WithCancel(ctx)
+	o := audiod.OpenOptions{Wave: track.Wave == nil, Attach: s.reattach, Title: track.Title, Artist: track.Artist}
+	s.reattach = false
 	go func() {
-		d := s.decode(ctx, path, track.Wave == nil)
+		d := s.audio.Open(ctx, s.id, path, o)
 		select {
 		case s.ready <- d:
+		case <-ctx.Done():
+			return
+		}
+		// The track plays while its beats are found, which takes a fraction of a second for a song.
+		if d.err != nil || d.beats == nil || len(track.Beats) > 0 {
+			return
+		}
+		grid, err := d.beats(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("finding beats", "path", path, "err", err)
+			}
+			return
+		}
+		select {
+		case s.heard <- heard{path: path, grid: grid}:
 		case <-ctx.Done():
 		}
 	}()
@@ -128,9 +146,13 @@ func (s *session) start(d decoded) error {
 	}
 	s.player = d.player
 	s.model.Transport = d.player
-	go debug.FreeOSMemory()
 	from := s.resume
 	s.resume = resume{}
+	if d.attached {
+		// ! A track that ended while no helper ran moves on at the next tick.
+		s.sounding = true
+		return nil
+	}
 	if from.at > 0 {
 		if err := d.player.Seek(min(from.at, d.player.Duration())); err != nil {
 			return err
@@ -154,6 +176,9 @@ func (s *session) handle(ctx context.Context, e ui.Event) (quit bool, err error)
 			return false, s.step(ctx, 1)
 		case 'p':
 			return false, s.step(ctx, -1)
+		case 'r':
+			s.toggleShuffle()
+			return false, nil
 		case 'e':
 			return false, s.archive(ctx)
 		case 's':
@@ -169,6 +194,9 @@ func (s *session) handle(ctx context.Context, e ui.Event) (quit bool, err error)
 
 // ! step follows the playlist the track was started from, or else its folder.
 func (s *session) step(ctx context.Context, direction int) error {
+	if s.shuffle.on {
+		return s.stepShuffled(ctx, direction)
+	}
 	if s.queue.Playlist == "" {
 		return s.stepFolder(ctx, direction)
 	}
@@ -245,7 +273,9 @@ func (s *session) decide(ctx context.Context, has func(library.Entry) bool, set 
 	if err != nil {
 		return err
 	}
-	if err := set(ctx, db, []library.Entry{track}, !has(track)); err != nil || has(track) {
+	err = set(ctx, db, []library.Entry{track}, !has(track))
+	s.changed(db)
+	if err != nil || has(track) {
 		return err
 	}
 	return s.skip(ctx)
@@ -257,11 +287,18 @@ func (s *session) undo(ctx context.Context) error {
 		return errNotListed
 	}
 	undone, err := library.Undo(ctx, db)
+	s.changed(db)
 	if err != nil {
 		return err
 	}
 	s.model.Notice = undone.String()
 	return nil
+}
+
+func (s *session) changed(db string) {
+	if s.wrote != nil {
+		s.wrote(db)
+	}
 }
 
 // ! skip goes to the next track without starting playback that was paused.
@@ -287,16 +324,26 @@ func (s *session) tick(ctx context.Context) error {
 	return s.step(ctx, 1)
 }
 
-func openOutput(volume float64) func() (*audio.Output, error) {
-	return sync.OnceValues(func() (*audio.Output, error) { return audio.NewOutput(volume) })
+// ! outputLatency delays the beat flash of every player this process opens. It stays nil, an offset of zero, unless
+// ! main watches the output.
+var outputLatency *latency.Offset
+
+// ! watchLatency follows the default output's delay, with the output's own buffering, until ctx ends.
+func watchLatency(ctx context.Context) {
+	outputLatency = latency.New(latency.System(), audio.Queued.Seconds())
+	go outputLatency.Watch(ctx)
 }
 
-func newSession(dbPath string, output func() (*audio.Output, error)) *session {
+func newSession(dbPath string, audio backend, id string) *session {
 	s := &session{
-		dbPath: dbPath,
-		output: output,
-		ready:  make(chan decoded),
-		model:  &ui.Model{Track: &library.Track{Title: "Choose a file to play"}},
+		dbPath:   dbPath,
+		audio:    audio,
+		id:       id,
+		reattach: id != "",
+		ready:    make(chan decoded),
+		heard:    make(chan heard),
+		shuffle:  newShuffle(),
+		model:    &ui.Model{Track: &library.Track{Title: "Choose a file to play"}, Latency: outputLatency},
 	}
 	s.playing.Store("")
 	return s
@@ -336,9 +383,16 @@ type command struct {
 	From   resume
 	Seek   *float64
 	Toggle bool
-	Skip   bool
-	Show   string
-	Play   bool
+	// ! Playing asks for a state, playing or paused, rather than a change, so two callers cannot undo each other.
+	Playing *bool
+	Skip    bool
+	Show    string
+	Play    bool
+	View    string // ! how to show the track that Open starts, from a status before a restart
+	// ! Shuffle is nil when the command leaves shuffle as it is.
+	Shuffle *bool
+	// ! Step is 1 for the next track and -1 for the previous, from the media controls.
+	Step int
 }
 
 func (s *session) clearMessage() {
@@ -349,12 +403,23 @@ func (s *session) clearMessage() {
 }
 
 func (s *session) apply(ctx context.Context, c command) error {
+	if c.Shuffle != nil {
+		s.setShuffle(*c.Shuffle)
+	}
 	switch {
 	case c.Open != "":
 		s.resume, s.queue = c.From, c.Queue
-		return s.open(ctx, c.Open)
+		s.shuffle.reset(c.Open)
+		if err := s.open(ctx, c.Open); err != nil {
+			return err
+		}
+		if view, ok := restored[ui.PlayerView](c.View); ok {
+			s.model.Restore(view)
+		}
 	case c.Skip:
 		return s.skip(ctx)
+	case c.Step != 0:
+		return s.step(ctx, c.Step)
 	case s.player == nil && c.Seek != nil:
 		s.resume.at = *c.Seek
 	case s.player == nil && c.Toggle:
@@ -362,9 +427,14 @@ func (s *session) apply(ctx context.Context, c command) error {
 			s.resume.paused = !s.resume.paused
 			s.model.Paused = s.resume.paused
 		}
+	case s.player == nil && c.Playing != nil:
+		if s.model.Loading {
+			s.resume.paused = !*c.Playing
+			s.model.Paused = s.resume.paused
+		}
 	case c.Seek != nil:
-		return s.player.Seek(min(*c.Seek, s.player.Duration()))
-	case c.Toggle:
+		return s.model.Seek(min(*c.Seek, s.player.Duration()))
+	case c.Toggle, c.Playing != nil && *c.Playing != s.player.Playing():
 		return s.player.Toggle()
 	}
 	return nil
@@ -385,6 +455,10 @@ func (s *session) run(ctx context.Context, f front, requests <-chan string, inte
 			s.model.Width, s.model.Height = z.width, z.height
 		case d := <-s.ready:
 			failed = s.start(d)
+		case h := <-s.heard:
+			if h.path == s.path {
+				s.model.Rhythm = h.grid
+			}
 		case path := <-requests:
 			failed = s.apply(ctx, command{Open: path})
 		case c := <-f.Commands():
@@ -416,7 +490,7 @@ func play(ctx context.Context, path, dbPath string, volume float64, paused bool)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	s := newSession(dbPath, openOutput(volume))
+	s := newSession(dbPath, newInProcess(volume), "")
 	s.resume.paused = paused
 	if err := s.open(ctx, path); err != nil {
 		return err
