@@ -682,7 +682,7 @@ func (rows Frame) Lines() []string {
 }
 
 // ! putKeys draws a help line of actions separated by two spaces, such as "↵ play  b k t sort  q", with each
-// ! action's keys brighter than its label. An action's first word is its key, and single characters after it are keys too.
+// ! action's keys in white and its label in the given color. An action's first word is its key, and single characters after it are keys too.
 func putKeys(row []cell, x int, text string, label color) {
 	for i, action := range strings.Split(text, "  ") {
 		if i > 0 {
@@ -698,7 +698,7 @@ func putKeys(row []cell, x int, text string, label color) {
 			}
 			fg := label
 			if key {
-				fg = gray
+				fg = white
 			}
 			put(row, x, word, fg)
 			x += utf8.RuneCountInString(word)

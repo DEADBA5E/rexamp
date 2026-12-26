@@ -12,7 +12,7 @@ func TestPutKeys(t *testing.T) {
 	var got, keys []rune
 	for _, c := range row[:utf8.RuneCountInString(text)] {
 		got = append(got, c.ch)
-		if c.fg == gray {
+		if c.fg == white {
 			keys = append(keys, c.ch)
 		}
 	}
