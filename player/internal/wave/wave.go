@@ -13,8 +13,9 @@ type Wave struct {
 	Rate  float64
 	peak  float64
 
-	once sync.Once
-	sums [][3]float64 // sums[i] is the total of Bands[:i], for Spans
+	once    sync.Once
+	sums    [][3]float64 // sums[i] is the total of Bands[:i], for Spans
+	squares [][3]float64 // squares[i] is the total of the squares of Bands[:i], for Spans
 }
 
 func New(bands [][3]uint8, rate float64) *Wave {
@@ -94,6 +95,27 @@ func (w *Wave) Column(from, to float64) [3]float64 {
 	return out
 }
 
+// ! RMS returns the root mean square of each band over the entries from..to cover, which Column reads, on Column's
+// ! scale. It is never above Column: a column of one steady level is that level in both, and a lone spike over quiet
+// ! entries raises Column far more than RMS.
+func (w *Wave) RMS(from, to float64) [3]float64 {
+	var out [3]float64
+	first := max(0, int(from*w.Rate))
+	last := min(len(w.Bands), max(first+1, int(to*w.Rate)))
+	if first >= last {
+		return out
+	}
+	for _, entry := range w.Bands[first:last] {
+		for b, v := range entry {
+			out[b] += float64(v) * float64(v)
+		}
+	}
+	for b := range out {
+		out[b] = math.Sqrt(out[b]/float64(last-first)) / w.peak
+	}
+	return out
+}
+
 func (w *Wave) Loudest(span float64) float64 {
 	var loudest float64
 	for i := range int(w.Duration() / span) {
@@ -104,18 +126,20 @@ func (w *Wave) Loudest(span float64) float64 {
 }
 
 // ! Spans reads n windows of the wave, each width seconds wide and centered on start+(i+0.5)*step, and returns what
-// ! Column would for each. It reads each entry at most once whatever the width, from running sums and running
+// ! Column and RMS would for each. It reads each entry at most once whatever the width, from running sums and running
 // ! maxima, so a wide window costs no more than a narrow one.
-func (w *Wave) Spans(start, step, width float64, n int) [][3]float64 {
+func (w *Wave) Spans(start, step, width float64, n int) (out, rms [][3]float64) {
 	w.once.Do(func() {
 		w.sums = make([][3]float64, len(w.Bands)+1)
+		w.squares = make([][3]float64, len(w.Bands)+1)
 		for i, entry := range w.Bands {
 			for b, v := range entry {
 				w.sums[i+1][b] = w.sums[i][b] + float64(v)
+				w.squares[i+1][b] = w.squares[i][b] + float64(v)*float64(v)
 			}
 		}
 	})
-	out := make([][3]float64, n)
+	out, rms = make([][3]float64, n), make([][3]float64, n)
 	// For each band, the entries that could still be the window's maximum, loudest first.
 	var queues [3][]int
 	next := 0
@@ -139,9 +163,11 @@ func (w *Wave) Spans(start, step, width float64, n int) [][3]float64 {
 			for queues[b][0] < first {
 				queues[b] = queues[b][1:]
 			}
-			mean := (w.sums[last][b] - w.sums[first][b]) / float64(last-first)
+			count := float64(last - first)
+			mean := (w.sums[last][b] - w.sums[first][b]) / count
 			out[i][b] = (mean + float64(w.Bands[queues[b][0]][b])) / 2 / w.peak
+			rms[i][b] = math.Sqrt(max(0, w.squares[last][b]-w.squares[first][b])/count) / w.peak
 		}
 	}
-	return out
+	return out, rms
 }

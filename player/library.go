@@ -15,7 +15,12 @@ import (
 
 var (
 	errNoLibrary = errors.New("no library found: open this block with the path of a .cdb file")
-	errNoPlayer  = errors.New("No player is open. Start one with: rex block new noah.wave.player")
+	errNoPlayer  = errors.New("No player is open. Press Enter on a track in a library to open one")
+)
+
+const (
+	offerNotice = "No player is open. Press Enter again to open one with this track."
+	offerWindow = 4 * time.Second
 )
 
 // ! carried is a drag that may end in another block. Rex sends the release to the block where the drag began,
@@ -60,12 +65,68 @@ func (h *host) carriedTo(b *block, take bool) (entries []library.Entry, released
 	return c.entries, released
 }
 
+// ! A reload reads every track of a library, so changes from outside this process are coalesced: a block reloads once
+// ! the file has been quiet for reloadQuiet, and at least every reloadEvery while it keeps changing.
+const (
+	reloadQuiet = 3 * time.Second
+	reloadEvery = 10 * time.Second
+)
+
+// ! libraryFile is the library file a block shows, and when the block first saw a change to it that it has not loaded.
+type libraryFile struct {
+	loaded  os.FileInfo
+	waiting time.Time
+}
+
+// ! due reports whether a block loads the file now. own is true for a change this process made.
+func (f *libraryFile) due(info os.FileInfo, own bool, now time.Time) bool {
+	switch {
+	case f.loaded == nil || !os.SameFile(info, f.loaded):
+		return true
+	case info.ModTime().Equal(f.loaded.ModTime()):
+		f.waiting = time.Time{}
+		return false
+	case own:
+		return true
+	case f.waiting.IsZero():
+		f.waiting = now
+	}
+	return now.Sub(info.ModTime()) >= reloadQuiet || now.Sub(f.waiting) >= reloadEvery
+}
+
+func (f *libraryFile) load(info os.FileInfo) {
+	*f = libraryFile{loaded: info}
+}
+
+// ! wrote records a change this process made to a library, for every block that shows it to load at once.
+func (h *host) wrote(path string) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.written == nil {
+		h.written = map[string]time.Time{}
+	}
+	h.written[path] = info.ModTime()
+}
+
+func (h *host) own(path string, info os.FileInfo) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	written, ok := h.written[path]
+	return ok && written.Equal(info.ModTime())
+}
+
 type browser struct {
-	host   *host
-	block  *block
-	table  *ui.Table
-	path   string
-	loaded os.FileInfo
+	host    *host
+	block   *block
+	table   *ui.Table
+	path    string
+	file    libraryFile
+	offer   ui.Pick
+	offered time.Time
 }
 
 func (b *browser) refresh(ctx context.Context) error {
@@ -79,16 +140,23 @@ func (b *browser) refresh(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("opening library: %w", err)
 	}
-	if b.loaded != nil && os.SameFile(info, b.loaded) && info.ModTime().Equal(b.loaded.ModTime()) {
+	if !b.file.due(info, b.host.own(b.path, info), time.Now()) {
 		return nil
 	}
 	lists, err := library.List(ctx, b.path)
 	if err != nil {
 		return err
 	}
-	b.loaded = info
+	b.file.load(info)
 	b.table.Load(lists)
 	return nil
+}
+
+// ! reload loads the library at once after this block changed it.
+func (b *browser) reload(ctx context.Context) error {
+	b.host.wrote(b.path)
+	b.file = libraryFile{}
+	return b.refresh(ctx)
 }
 
 func (b *browser) edit(ctx context.Context, edit *ui.Edit) error {
@@ -96,8 +164,7 @@ func (b *browser) edit(ctx context.Context, edit *ui.Edit) error {
 		return nil
 	}
 	err := library.SetPlaylist(ctx, b.path, edit.Playlist, edit.Before, edit.After)
-	b.loaded = nil
-	if err := errors.Join(err, b.refresh(ctx)); err != nil {
+	if err := errors.Join(err, b.reload(ctx)); err != nil {
 		return err
 	}
 	b.table.Select(edit.First, edit.Count)
@@ -106,8 +173,7 @@ func (b *browser) edit(ctx context.Context, edit *ui.Edit) error {
 
 func (b *browser) undo(ctx context.Context) error {
 	undone, err := library.Undo(ctx, b.path)
-	b.loaded = nil
-	if err := errors.Join(err, b.refresh(ctx)); err != nil {
+	if err := errors.Join(err, b.reload(ctx)); err != nil {
 		return err
 	}
 	b.table.Notice = undone.String()
@@ -116,8 +182,7 @@ func (b *browser) undo(ctx context.Context) error {
 
 func (b *browser) setArchived(ctx context.Context, tracks []library.Entry, archived bool) error {
 	err := library.SetArchived(ctx, b.path, tracks, archived)
-	b.loaded = nil
-	if err := errors.Join(err, b.refresh(ctx)); err != nil {
+	if err := errors.Join(err, b.reload(ctx)); err != nil {
 		return err
 	}
 	if archived {
@@ -163,8 +228,7 @@ func (b *browser) promote(ctx context.Context, name string, has func(library.Ent
 	on := slices.ContainsFunc(tracks, func(e library.Entry) bool { return !has(e) })
 	tracks = slices.DeleteFunc(tracks, func(e library.Entry) bool { return has(e) == on })
 	err := set(ctx, b.path, tracks, on)
-	b.loaded = nil
-	if err := errors.Join(err, b.refresh(ctx)); err != nil {
+	if err := errors.Join(err, b.reload(ctx)); err != nil {
 		return err
 	}
 	b.table.Notice = fmt.Sprintf("Removed %d from %s. Ctrl+Z to undo", len(tracks), name)
@@ -179,17 +243,52 @@ func (b *browser) promote(ctx context.Context, name string, has func(library.Ent
 }
 
 func (b *browser) play(pick ui.Pick) error {
-	player := b.host.player()
-	if player == nil {
-		return errNoPlayer
-	}
 	c := command{Open: pick.Path, From: resume{at: pick.At}}
 	c.Queue = library.Queue{Library: b.path, Playlist: pick.From.Playlist, Name: pick.From.Name, Number: pick.From.Number, View: pick.From.View}
 	if pick.Seek {
 		c = command{Seek: &pick.At}
 	}
+	player := b.host.player()
+	if player == nil {
+		return b.offerPlayer(pick, c)
+	}
+	b.offer = ui.Pick{}
 	deliver(player.done, player.commands, c)
 	return nil
+}
+
+// ! offerPlayer asks before opening a player block for a pick, and opens one beside the library, playing c,
+// ! when the same pick comes again within offerWindow.
+func (b *browser) offerPlayer(pick ui.Pick, c command) error {
+	if pick.Seek {
+		return errNoPlayer
+	}
+	if b.offering() && pick == b.offer {
+		b.offer = ui.Pick{}
+		b.host.expect(c)
+		return b.block.send(blockMessage{Block: b.block.id, Player: pick.Path})
+	}
+	b.offer, b.offered = pick, time.Now()
+	b.table.Notice = offerNotice
+	return nil
+}
+
+func (b *browser) offering() bool {
+	return b.offer != (ui.Pick{}) && time.Since(b.offered) < offerWindow
+}
+
+// ! keepOffer drops the offer of a player on a key that picks nothing, and shows it again after a mouse event,
+// ! since a click is a press before the release that picks.
+func (b *browser) keepOffer(e ui.Event, action ui.Action) {
+	if !b.offering() || action.Pick != (ui.Pick{}) {
+		return
+	}
+	switch e.Kind {
+	case ui.Rune, ui.Left, ui.Right, ui.Up, ui.Down:
+		b.offer = ui.Pick{}
+	default:
+		b.table.Notice = offerNotice
+	}
 }
 
 func (b *browser) handle(ctx context.Context, e ui.Event) (quit bool, err error) {
@@ -209,6 +308,7 @@ func (b *browser) handle(ctx context.Context, e ui.Event) (quit bool, err error)
 	}
 	action := b.table.Handle(e)
 	b.host.carry(b.block, b.table.Dragging(), action.Handoff)
+	b.keepOffer(e, action)
 	switch {
 	case action.Quit:
 		return true, nil
@@ -245,7 +345,7 @@ func (b *browser) handle(ctx context.Context, e ui.Event) (quit bool, err error)
 		if err != nil {
 			return false, err
 		}
-		return false, errors.Join(b.refresh(ctx), b.block.send(blockMessage{Block: b.block.id, Split: id}))
+		return false, errors.Join(b.reload(ctx), b.block.send(blockMessage{Block: b.block.id, Split: id}))
 	case action.Split != "":
 		return false, b.block.send(blockMessage{Block: b.block.id, Split: action.Split})
 	}
@@ -277,7 +377,7 @@ func (b *browser) apply(c command) error {
 	return b.play(pick)
 }
 
-func (h *host) browse(ctx context.Context, bl *block, dbPath, playlist string) error {
+func (h *host) browse(ctx context.Context, bl *block, dbPath, playlist, view string) error {
 	b := &browser{host: h, block: bl, table: &ui.Table{}, path: dbPath}
 	defer h.carry(bl, nil, false)
 	tick := time.NewTicker(time.Second / 4)
@@ -286,14 +386,18 @@ func (h *host) browse(ctx context.Context, bl *block, dbPath, playlist string) e
 	if failed == nil && playlist != "" && !b.table.Show(playlist) {
 		failed = fmt.Errorf("there is no playlist called %s", playlist)
 	}
+	if last, ok := restored[ui.TableView](view); ok {
+		b.table.Restore(last)
+	}
 	for {
 		if failed != nil {
 			b.table.Message = failed.Error()
 			failed = nil
 		}
 		b.table.Playing, b.table.Position, b.table.Paused = h.playing()
+		frame := b.table.Frame()
 		list := b.table.Playlist()
-		now := status{Path: b.path, Title: filepath.Base(b.path), Playlist: list.ID}
+		now := status{Path: b.path, Title: filepath.Base(b.path), Playlist: list.ID, View: saved(b.table.Saved())}
 		if list.ID != "" {
 			now.Title = list.Name + " - " + now.Title
 		}
@@ -301,7 +405,7 @@ func (h *host) browse(ctx context.Context, bl *block, dbPath, playlist string) e
 			now.Playlist, now.Title = library.ArchiveID, library.ArchiveName+" - "+now.Title
 		}
 		bl.browsing.Store(browsing{path: b.path, list: now.Playlist, decided: library.Picks(list.Name) || b.table.InArchive()})
-		if err := bl.paint(b.table.Frame(), now); err != nil {
+		if err := bl.paint(frame, now); err != nil {
 			return err
 		}
 		select {
@@ -319,6 +423,9 @@ func (h *host) browse(ctx context.Context, bl *block, dbPath, playlist string) e
 			failed = err
 		case <-tick.C:
 			failed = b.refresh(ctx)
+			if b.offer != (ui.Pick{}) && !b.offering() {
+				b.offer, b.table.Notice = ui.Pick{}, ""
+			}
 			if entries, _ := h.carriedTo(bl, false); entries == nil && b.table.Dragging() == nil {
 				b.table.Hover(-1)
 			}
