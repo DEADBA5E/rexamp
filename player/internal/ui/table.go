@@ -75,6 +75,13 @@ type Action struct {
 	Star, Best  bool
 }
 
+// ! aim is a press on a track's overview, which starts or seeks there on release in the same place.
+// ! x and y follow the pointer while the button is held.
+type aim struct {
+	row  string
+	x, y int
+}
+
 type tableRow struct {
 	library.Entry
 	number                  int
@@ -105,8 +112,8 @@ type Table struct {
 	shown                    []tableRow
 	marked                   map[int]bool
 	cursor, offset           int
-	scrubbing                string
 	indexing                 bool
+	aim                      aim
 	pressed, over            int
 	dragging                 bool
 	playingPath, playingID   string
@@ -528,8 +535,8 @@ func (t *Table) handle(e Event) (action Action, err error) {
 			t.jumpBar(e.Y)
 			return action, nil
 		}
-		if t.scrubbing != "" {
-			action.Pick = t.scrub(e.X)
+		if t.aim.row != "" {
+			t.aim.x, t.aim.y = e.X, e.Y
 		}
 		t.drag(e)
 	case Release:
@@ -541,7 +548,7 @@ func (t *Table) handle(e Event) (action Action, err error) {
 }
 
 func (t *Table) letGo() {
-	t.scrubbing, t.pressed, t.over, t.dragging, t.indexing = "", 0, 0, false, false
+	t.aim, t.pressed, t.over, t.dragging, t.indexing = aim{}, 0, 0, false, false
 }
 
 func (t *Table) press(e Event) Pick {
@@ -575,8 +582,8 @@ func (t *Table) press(e Event) Pick {
 		}
 		t.cursor = at
 		if c := t.columns()[overviewColumn]; e.X >= c.x && e.X < c.x+c.width {
-			t.scrubbing = row.ID
-			return Pick{Path: row.Path, At: t.overviewTime(row, e.X), Seek: row.ID == t.playingTrack(), From: t.place(row)}
+			t.aim = aim{row.ID, e.X, e.Y}
+			return Pick{}
 		}
 		t.pressed = at + 1
 	}
@@ -619,6 +626,15 @@ func (t *Table) landing(y int) int {
 }
 
 func (t *Table) release(e Event) (action Action, err error) {
+	if t.aim.row != "" {
+		t.aim.x, t.aim.y = e.X, e.Y
+		row, ok := t.aimed()
+		t.letGo()
+		if ok {
+			action.Pick = Pick{Path: row.Path, At: t.overviewTime(row, e.X), Seek: row.ID == t.playingTrack(), From: t.place(row)}
+		}
+		return action, nil
+	}
 	pressed, dragged := t.pressed, t.dragging
 	at := 0
 	if pressed > 0 {
@@ -638,12 +654,14 @@ func (t *Table) release(e Event) (action Action, err error) {
 	return action, err
 }
 
-func (t *Table) scrub(x int) Pick {
-	at := slices.IndexFunc(t.shown, func(e tableRow) bool { return e.ID == t.scrubbing })
-	if at < 0 {
-		return Pick{}
+// ! aimed is the track a press on its overview would start, while the pointer is still on that overview.
+func (t *Table) aimed() (tableRow, bool) {
+	at := slices.IndexFunc(t.shown, func(e tableRow) bool { return e.ID == t.aim.row })
+	c := t.columns()[overviewColumn]
+	if at < 0 || t.aim.y != at-t.offset+tableTop || t.aim.x < c.x || t.aim.x >= c.x+c.width {
+		return tableRow{}, false
 	}
-	return Pick{At: t.overviewTime(t.shown[at], x), Seek: true}
+	return t.shown[at], true
 }
 
 func (t *Table) overviewTime(e tableRow, x int) float64 {
@@ -872,6 +890,7 @@ func (t *Table) Frame() Frame {
 		c.put(rows[1], name, tint)
 	}
 	playing := t.playingTrack()
+	aimed, aiming := t.aimed()
 	for y := range min(t.rows(), len(t.shown)-t.offset) {
 		row, e := rows[tableTop+y], t.shown[t.offset+y]
 		tint := white
@@ -909,6 +928,12 @@ func (t *Table) Frame() Frame {
 		}
 		for i, text := range []string{fmt.Sprint(e.number), "", bpm, e.Key, e.Title, e.Artist, clock(e.Duration)} {
 			columns[i].put(row, text, tint)
+		}
+		if aiming && e.ID == aimed.ID {
+			row[t.aim.x] = cell{ch: '│', fg: white}
+			c := columns[len(columns)-1]
+			put(row, c.x, strings.Repeat(" ", c.width), none)
+			c.put(row, "▸"+clock(t.overviewTime(e, t.aim.x)), white)
 		}
 		tint = none
 		switch {
@@ -949,6 +974,15 @@ func (t *Table) footer() (string, color) {
 		return t.Message, red
 	case t.prompt == namePrompt:
 		return "New playlist: " + t.name + "▏", white
+	case t.aim.row != "":
+		row, ok := t.aimed()
+		switch {
+		case !ok:
+			return "Release here to cancel", white
+		case row.ID == t.playingTrack():
+			return "Release to seek to " + clock(t.overviewTime(row, t.aim.x)) + "  esc cancel", white
+		}
+		return "Release to start " + row.Title + " at " + clock(t.overviewTime(row, t.aim.x)) + "  esc cancel", white
 	case t.dragging && t.over > 0:
 		return fmt.Sprintf("Move %s here", tracks(len(t.selection()))), white
 	case t.dragging:
