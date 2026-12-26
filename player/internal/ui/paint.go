@@ -246,11 +246,19 @@ func toneAt(x, head int, flash float64, reach int) tone {
 		near, lift = float64(reach-(x-head-1))/float64(reach), aheadLift
 	}
 	if flash > 0 && head >= 0 && near > 0 {
-		t.lift = lift * flash * near
-		t.vivid = flashVivid * flash * near
+		f := toneStep(flash * near)
+		t.lift = lift * f
+		t.vivid = flashVivid * f
 	}
 	return t
 }
+
+// ! toneSteps is how many strengths a flash or glow takes on a column. Rounding to them lets frames and columns
+// ! repeat colors, so Rex merges more cells into each run and keeps fewer styles, and a step is too small to see.
+const toneSteps = 16
+
+// ! toneStep rounds a flash's or glow's strength on a column to the nearest of toneSteps.
+func toneStep(f float64) float64 { return math.Round(f*toneSteps) / toneSteps }
 
 // ! color returns the color of a band mask from palette p in tone t, on both grounds, with its contrast scaled by
 // ! shade. A mask in the halo recedes further than the same mask in the body, before a flash lifts both.
@@ -311,8 +319,9 @@ func (w *waveTones) at(x int) tone {
 		// ! The glow is a cosine bell around the playhead, lifting both sides the same way the flash does: it raises
 		// ! contrast against each background, so it fades toward either one at the bell's edges.
 		near := (1 + math.Cos(math.Pi*float64(x-w.head)/float64(w.glowReach))) / 2
-		t.lift = min(1, t.lift+glowTone*w.glow*near)
-		t.vivid += glowVivid * w.glow * near
+		g := toneStep(w.glow * near)
+		t.lift = min(1, t.lift+glowTone*g)
+		t.vivid += glowVivid * g
 	}
 	return t
 }
