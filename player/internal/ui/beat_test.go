@@ -33,6 +33,7 @@ func beatModel(pos float64, playing bool) (*Model, *fakeTransport) {
 	m, f := newModel(pos)
 	f.playing = playing
 	m.Track.Beats = []library.Beat{{Bar: 1, Time: 10}, {Bar: 2, Time: 10.5}, {Bar: 3, Time: 11}, {Bar: 4, Time: 11.5}}
+	m.Track.Wave = kicks(100, 120, 10)
 	return m, f
 }
 
@@ -194,12 +195,95 @@ func TestBeatsAreFoundOncePerWave(t *testing.T) {
 	}
 }
 
+// pad is a wave of a low drone over faint noise that swells gently at bpm, each swell rising over half a beat. The
+// swells are steady enough for the tracker to follow.
+func pad(seconds int, bpm float64) *wave.Wave {
+	bands := make([][3]uint8, seconds*wave.DetailRate)
+	period := 60 / bpm
+	seed := uint32(11)
+	for i := range bands {
+		t := float64(i) / wave.DetailRate
+		phase := math.Mod(t, period) / period
+		swell := 10 * (1 - math.Cos(2*math.Pi*phase)) / 2
+		seed = seed*1664525 + 1013904223
+		noise := float64(seed >> 30) // 0 to 3
+		bands[i] = [3]uint8{uint8(35 + swell + noise), uint8(25 + noise), uint8(noise)}
+	}
+	return wave.New(bands, wave.DetailRate)
+}
+
+// mean is the average strength of the beats from one time up to another.
+func mean(beats []beat, from, to float64) float64 {
+	var sum float64
+	var n int
+	for _, b := range beats {
+		if b.Time >= from && b.Time < to {
+			sum += b.strength
+			n++
+		}
+	}
+	return sum / float64(max(1, n))
+}
+
+func TestFlashFollowsTheClarityOfTheBeat(t *testing.T) {
+	w := kicks(240, 128, 0.4)
+	beats, confidence := weighBeats(w, estimateBeats(w), true)
+	if confidence < 0.8 || mean(beats, 0, 240) < 0.8 {
+		t.Errorf("four on the floor: confidence %.2f, strength %.2f, want both at least 0.8", confidence, mean(beats, 0, 240))
+	}
+	w = pad(240, 120)
+	beats, confidence = weighBeats(w, estimateBeats(w), true)
+	if len(beats) == 0 {
+		t.Fatal("pad: no beats to weigh")
+	}
+	if confidence > 0.2 || mean(beats, 0, 240) > 0.05 {
+		t.Errorf("pad: confidence %.2f, strength %.2f, want a faint guess", confidence, mean(beats, 0, 240))
+	}
+}
+
+func TestFlashFadesInABreakdown(t *testing.T) {
+	bands := kicks(150, 128, 0.4).Bands
+	copy(bands[60*wave.DetailRate:90*wave.DetailRate], pad(30, 128).Bands)
+	w := wave.New(bands, wave.DetailRate)
+	beats, confidence := weighBeats(w, estimateBeats(w), true)
+	if confidence < 0.8 {
+		t.Fatalf("confidence %.2f, want at least 0.8", confidence)
+	}
+	for _, s := range []struct {
+		from, to, lo, hi float64
+	}{{0, 60, 0.8, 1}, {61, 89, 0, 0.1}, {91, 150, 0.8, 1}} {
+		if got := mean(beats, s.from, s.to); got < s.lo || got > s.hi {
+			t.Errorf("%v to %vs: strength %.2f, want %v to %v", s.from, s.to, got, s.lo, s.hi)
+		}
+	}
+}
+
+func TestGivenGridFlashesOnlyOnAttacks(t *testing.T) {
+	m, f := newModel(0)
+	f.playing = true
+	m.Track.Wave = pad(100, 120)
+	for i := range 200 {
+		m.Track.Beats = append(m.Track.Beats, library.Beat{Bar: i%4 + 1, Time: float64(i) / 2})
+	}
+	beats := m.beats()
+	if len(beats) != 200 {
+		t.Fatalf("%d beats, want the grid's 200", len(beats))
+	}
+	if got := mean(beats, 0, 100); got > 0.1 {
+		t.Errorf("a grid over a pad flashes at %.2f, want faintly", got)
+	}
+	m.Track.Wave = kicks(100, 120, 0)
+	if got := mean(m.beats(), 0, 100); got < 0.8 {
+		t.Errorf("a grid over kicks flashes at %.2f, want fully", got)
+	}
+}
+
 func BenchmarkEstimateBeats(b *testing.B) {
 	for _, minutes := range []int{5, 60} {
 		w := kicks(minutes*60, 128, 0.4)
 		b.Run(fmt.Sprintf("%dmin", minutes), func(b *testing.B) {
 			for b.Loop() {
-				estimateBeats(w)
+				weighBeats(w, estimateBeats(w), true)
 			}
 		})
 	}

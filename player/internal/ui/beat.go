@@ -39,7 +39,13 @@ func (m *Model) flash(pos float64) float64 {
 	if i < 0 {
 		return 0
 	}
-	return pulse(pos-beats[i].Time, beats[i].Bar == 1)
+	return beats[i].strength * pulse(pos-beats[i].Time, beats[i].Bar == 1)
+}
+
+// ! beat is a beat and how hard it flashes, from 0 to 1.
+type beat struct {
+	library.Beat
+	strength float64
 }
 
 // ! beatGrid is the beats of one track, kept between frames. The wave a track plays from may arrive after the track
@@ -48,19 +54,23 @@ type beatGrid struct {
 	wave  *wave.Wave
 	given int
 	found bool
-	beats []library.Beat
+	beats []beat
 }
 
-// ! beats returns the track's own beat grid, or one estimated from its wave when it has none.
-func (m *Model) beats() []library.Beat {
+// ! beats returns the track's own beat grid, or one estimated from its wave when it has none, each beat weighed by
+// ! how clearly the wave hits on it. The track's own grid is trusted for its timing, but each of its beats flashes only
+// ! as hard as the wave hits there.
+func (m *Model) beats() []beat {
 	g := &m.grid
 	if g.found && g.wave == m.Track.Wave && g.given == len(m.Track.Beats) {
 		return g.beats
 	}
-	*g = beatGrid{wave: m.Track.Wave, given: len(m.Track.Beats), found: true, beats: m.Track.Beats}
-	if len(g.beats) == 0 && g.wave != nil {
-		g.beats = estimateBeats(g.wave)
+	*g = beatGrid{wave: m.Track.Wave, given: len(m.Track.Beats), found: true}
+	given, estimated := m.Track.Beats, false
+	if len(given) == 0 && g.wave != nil {
+		given, estimated = estimateBeats(g.wave), true
 	}
+	g.beats, _ = weighBeats(g.wave, given, estimated)
 	return g.beats
 }
 
@@ -191,4 +201,125 @@ func numberBars(w *wave.Wave, at []int) []library.Beat {
 		beats[k] = library.Beat{Bar: (k-first+4)%4 + 1, Time: float64(i) / w.Rate}
 	}
 	return beats
+}
+
+const (
+	// ! attackSpan is how many seconds of the low band an attack is measured against.
+	attackSpan = 0.1
+	// ! attackFloor is a low band level added to what an attack is measured against, so a rise out of silence stays
+	// ! finite and the small wiggles of a quiet passage count for little.
+	attackFloor = 20.0
+	// ! weakAttack and strongAttack bound how a beat's attack becomes its strength: a rise of a fifth over what came
+	// ! before, as a drone swelling or a pad fading in makes, flashes not at all, and a rise of four fifths, as a kick
+	// ! over a bassline makes, flashes fully.
+	weakAttack, strongAttack = 0.2, 0.8
+	// ! looseBeat and steadyBeat bound how an estimated grid's periodicity counts toward its confidence: how much of
+	// ! the attacks recur one beat later. Drones, speech and rubato stay under the first; clear beat music is well
+	// ! over the second.
+	looseBeat, steadyBeat = 0.1, 0.35
+	// ! fewHits and mostHits bound how an estimated grid's consistency counts toward its confidence: the average
+	// ! strength of its beats' attacks. The tracker carries the beat through stretches with nothing to hear, so a
+	// ! grid that lands on an attack only some of the time is a guess.
+	fewHits, mostHits = 0.1, 0.3
+)
+
+// ! weighBeats gives each beat a strength: how sharp an attack the low band has on it, times, for an estimated grid,
+// ! the confidence that the wave has a beat at all, which it also returns. That confidence needs the attacks both to
+// ! recur at the grid's tempo and to fall on its beats. Without a wave every beat flashes fully.
+func weighBeats(w *wave.Wave, beats []library.Beat, estimated bool) ([]beat, float64) {
+	out := make([]beat, len(beats))
+	for k, b := range beats {
+		out[k] = beat{Beat: b, strength: 1}
+	}
+	if len(beats) == 0 {
+		return out, 0
+	}
+	if w == nil {
+		return out, 1
+	}
+	a := attacks(w)
+	var hits float64
+	for k, b := range beats {
+		i := int(math.Round(b.Time * w.Rate))
+		var hit float64
+		for j := max(0, i-2); j <= min(len(a)-1, i+2); j++ {
+			hit = max(hit, a[j])
+		}
+		out[k].strength = smoothstep(weakAttack, strongAttack, hit)
+		hits += out[k].strength
+	}
+	if !estimated {
+		return out, 1
+	}
+	var confidence float64
+	if len(beats) > 1 {
+		period := (beats[len(beats)-1].Time - beats[0].Time) / float64(len(beats)-1) * w.Rate
+		confidence = smoothstep(looseBeat, steadyBeat, periodicity(a, int(math.Round(period)))) *
+			smoothstep(fewHits, mostHits, hits/float64(len(beats)))
+	}
+	for k := range out {
+		out[k].strength *= confidence
+	}
+	return out, confidence
+}
+
+// ! attacks is how sharply the low band rises at each entry of the wave: how far the entry or the next one stands
+// ! over the average of the attackSpan before, as a share of that average plus attackFloor. A kick rises far within
+// ! an entry or two; a pad, a drone's slow beating or a voice barely rises over what came just before it.
+func attacks(w *wave.Wave) []float64 {
+	n := len(w.Bands)
+	sums := make([]float64, n+1)
+	for i, b := range w.Bands {
+		sums[i+1] = sums[i] + float64(b[0])
+	}
+	span := max(2, int(attackSpan*w.Rate))
+	a := make([]float64, n)
+	for i := range a {
+		top := float64(w.Bands[i][0])
+		if i+1 < n {
+			top = max(top, float64(w.Bands[i+1][0]))
+		}
+		from, to := max(0, i-span), max(0, i-2)
+		var before float64
+		if to > from {
+			before = (sums[to] - sums[from]) / float64(to-from)
+		}
+		a[i] = max(0, top-before) / (before + attackFloor)
+	}
+	return a
+}
+
+// ! periodicity is the autocorrelation of the attacks one beat apart, against their energy, at the best of the
+// ! three lags around the beat so a period between entries still lines up.
+func periodicity(a []float64, lag int) float64 {
+	if lag < 2 || len(a) <= 2*lag {
+		return 0
+	}
+	var mean float64
+	for _, v := range a {
+		mean += v
+	}
+	mean /= float64(len(a))
+	var energy float64
+	for _, v := range a {
+		energy += (v - mean) * (v - mean)
+	}
+	if energy == 0 {
+		return 0
+	}
+	best := math.Inf(-1)
+	for l := lag - 1; l <= lag+1; l++ {
+		var sum float64
+		for i := l; i < len(a); i++ {
+			sum += (a[i] - mean) * (a[i-l] - mean)
+		}
+		best = max(best, sum/energy)
+	}
+	return best
+}
+
+// ! smoothstep rises smoothly from 0 at lo to 1 at hi.
+func smoothstep(lo, hi, x float64) float64 {
+	t := min(1, max(0, (x-lo)/(hi-lo)))
+	return t * t * (3 - 2*t)
 }
