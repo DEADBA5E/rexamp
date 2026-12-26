@@ -316,3 +316,26 @@ func TestShuffleWithoutPlaylistCoversTheLibrary(t *testing.T) {
 		t.Errorf("a shuffle with no playlist played %v, want every track of the library including another folder", seen)
 	}
 }
+
+func TestShufflePassesOverMissingTracks(t *testing.T) {
+	tracks := []string{"a", "b", "c", "d", "e", "f"}
+	missing := map[string]bool{"c": true, "e": true}
+	playable := func(path string) bool { return !missing[path] }
+	sh := seeded()
+	current := "a"
+	sh.reset(current)
+	for round := range 3 {
+		played := []string{current}
+		for range 3 {
+			current = sh.stepAmong(current, tracks, 1, playable)
+			played = append(played, current)
+		}
+		if slices.Sort(played); !slices.Equal(played, []string{"a", "b", "d", "f"}) {
+			t.Fatalf("round %d played %q", round, played)
+		}
+		current = sh.stepAmong(current, tracks, 1, playable)
+	}
+	if back := sh.stepAmong(current, tracks, -1, playable); back == "" || missing[back] {
+		t.Errorf("back went to %q", back)
+	}
+}
