@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"rex-wave/internal/audiod"
+	"rex-wave/internal/media"
 )
 
 func main() {
@@ -44,7 +45,8 @@ func main() {
 			err = serve(context.Background(), os.Stdin, os.Stdout, *dbPath, audio)
 		}
 	case "audio":
-		err = audiod.Run(ctx)
+		// ! The media keys reach the audio process through the main thread's run loop.
+		err = media.Main(func() error { return audiod.Run(ctx) })
 	default:
 		err = play(ctx, mode, *dbPath, *volume, *paused)
 	}

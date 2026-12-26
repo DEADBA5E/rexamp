@@ -82,11 +82,41 @@ type Client struct {
 
 	pmu     sync.Mutex
 	players map[string]*Player
+	active  string // ! guarded by pmu
+
+	amu   sync.Mutex // ! held while telling the audio process the active player, to keep the order
+	steps chan Step
+}
+
+// ! Step is next (Direction 1) or previous (-1) from the system's media controls, for Player.
+type Step struct {
+	Player    string
+	Direction int
 }
 
 // ! NewClient connects to the audio process at socket when first asked to, and runs start when none answers.
 func NewClient(socket string, start func() error) *Client {
-	return &Client{socket: socket, start: start, players: map[string]*Player{}}
+	return &Client{socket: socket, start: start, players: map[string]*Player{}, steps: make(chan Step, 8)}
+}
+
+// ! Steps carries next and previous from the media controls. Steps that nobody takes in time are dropped.
+func (c *Client) Steps() <-chan Step { return c.steps }
+
+// ! Activate names the player the media controls drive, "" for none. A new audio process hears it on connecting.
+func (c *Client) Activate(id string) error {
+	c.amu.Lock()
+	defer c.amu.Unlock()
+	c.pmu.Lock()
+	c.active = id
+	c.pmu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	cc, err := c.connect(ctx, false)
+	if err != nil {
+		return nil
+	}
+	_, err = cc.call(ctx, request{Op: "active", Player: id})
+	return err
 }
 
 func (c *Client) dial(spawn bool) (*clientConn, error) {
@@ -124,6 +154,13 @@ func (c *Client) read(cc *clientConn) {
 			cc.mu.Unlock()
 			if ch != nil {
 				ch <- m
+			}
+			continue
+		}
+		if step := map[string]int{"next": 1, "previous": -1}[m.Remote]; step != 0 {
+			select {
+			case c.steps <- Step{Player: m.Player, Direction: step}:
+			default:
 			}
 			continue
 		}
@@ -175,6 +212,14 @@ func (c *Client) connect(ctx context.Context, spawn bool) (*clientConn, error) {
 			return nil, fmt.Errorf("greeting the audio process: %w", err)
 		}
 		if m.Version == Version {
+			c.pmu.Lock()
+			active := c.active
+			c.pmu.Unlock()
+			if active != "" {
+				activate, cancel := context.WithTimeout(ctx, callTimeout)
+				cc.call(activate, request{Op: "active", Player: active})
+				cancel()
+			}
 			c.conn = cc
 			return cc, nil
 		}
@@ -199,6 +244,8 @@ type OpenOptions struct {
 	// ! Wave asks for the waveform, and Attach for the player that already plays the path, if there is one.
 	Wave, Attach bool
 	Volume       float64
+	// ! Title and Artist show in Now Playing.
+	Title, Artist string
 }
 
 // ! Open plays path in the player named id, paused at its start unless it attached to one that plays.
@@ -208,7 +255,7 @@ func (c *Client) Open(ctx context.Context, id, path string, o OpenOptions) (*Pla
 		return nil, err
 	}
 	// ! The reply is awaited even when ctx ends, to close a player that nobody wants any more.
-	m, err := cc.call(context.Background(), request{Op: "open", Player: id, Path: path, Wave: o.Wave, Attach: o.Attach, Volume: o.Volume})
+	m, err := cc.call(context.Background(), request{Op: "open", Player: id, Path: path, Wave: o.Wave, Attach: o.Attach, Volume: o.Volume, Title: o.Title, Artist: o.Artist})
 	if ctx.Err() != nil {
 		if err == nil && m.State != nil {
 			closing, cancel := context.WithTimeout(context.Background(), callTimeout)

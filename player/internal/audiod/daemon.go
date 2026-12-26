@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"os"
 	"runtime/debug"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"rex-wave/internal/audio"
+	"rex-wave/internal/media"
 	"rex-wave/internal/wave"
 )
 
@@ -42,6 +44,8 @@ type Config struct {
 	Output  func(pcm []byte) (Track, error)
 	// ! Grace and Idle default to the package's.
 	Grace, Idle time.Duration
+	// ! Media is the system's media controls, if there are any.
+	Media media.Center
 }
 
 // ! Speakers is the Config that plays through the computer's audio output.
@@ -49,6 +53,7 @@ func Speakers(socket string) Config {
 	output := sync.OnceValues(func() (*audio.Output, error) { return audio.NewOutput(1) })
 	return Config{
 		Socket: socket,
+		Media:  media.System(),
 		Decode: audio.Decode,
 		Output: func(pcm []byte) (Track, error) {
 			out, err := output()
@@ -62,6 +67,8 @@ func Speakers(socket string) Config {
 
 type entry struct {
 	path   string
+	title  string
+	artist string
 	gen    int64
 	owner  *conn
 	left   time.Time // ! when owner went away
@@ -102,6 +109,11 @@ type daemon struct {
 	conns   map[*conn]bool
 	served  bool      // ! a client has said hello
 	empty   time.Time // ! since when there have been no players
+	// ! active names the player the media controls drive, as the UI last said.
+	active string
+	// ! shown is the Now Playing info last published, at shownAt.
+	shown   *media.Info
+	shownAt time.Time
 }
 
 // ! Serve runs the audio process until it is idle, told to quit, or ctx ends, and stops every player as it returns.
@@ -140,6 +152,11 @@ func Serve(ctx context.Context, c Config) error {
 	ctx, quit := context.WithCancel(ctx)
 	defer quit()
 	d := &daemon{Config: c, ctx: ctx, quit: quit, players: map[string]*entry{}, conns: map[*conn]bool{}, empty: time.Now()}
+	if c.Media != nil {
+		if err := c.Media.Start(d.remote); err != nil {
+			slog.Warn("not taking the media keys", "err", err)
+		}
+	}
 	go d.accept(l)
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
@@ -161,6 +178,9 @@ func Serve(ctx context.Context, c Config) error {
 	lock.Close()
 	for c := range d.conns {
 		c.Close()
+	}
+	if c.Media != nil && d.shown != nil {
+		c.Media.Publish(nil)
 	}
 	return nil
 }
@@ -200,10 +220,20 @@ func (d *daemon) read(c *conn) {
 	}
 }
 
-// ! tick pushes changed states, stops players left past Grace, and says whether the process should exit.
+// ! tick pushes changed states, stops players left past Grace, updates Now Playing, and says
+// ! whether the process should exit.
 func (d *daemon) tick(now time.Time) bool {
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	exit := d.update(now)
+	info, publish := d.nowPlaying(now)
+	d.mu.Unlock()
+	if publish {
+		d.Media.Publish(info)
+	}
+	return exit
+}
+
+func (d *daemon) update(now time.Time) bool {
 	for id, e := range d.players {
 		if e.owner == nil && now.Sub(e.left) >= d.Grace {
 			d.drop(id, e)
@@ -226,6 +256,80 @@ func (d *daemon) tick(now time.Time) bool {
 		d.empty = now
 	}
 	return len(d.conns) == 0 && d.served || now.Sub(d.empty) >= d.Idle
+}
+
+// ! nowPlaying is the Now Playing info for the active player, nil when it has no track, and
+// ! whether it differs from what was shown by more than the time since: macOS moves the position
+// ! on by itself while the rate is 1, so a steady position needs no update.
+func (d *daemon) nowPlaying(now time.Time) (*media.Info, bool) {
+	if d.Media == nil {
+		return nil, false
+	}
+	var info *media.Info
+	if e := d.players[d.active]; e != nil && e.track != nil {
+		st := state(e)
+		info = &media.Info{Title: e.title, Artist: e.artist, Duration: st.Duration, Elapsed: st.Position, Playing: st.Playing}
+	}
+	was := d.shown
+	same := info == nil && was == nil
+	if info != nil && was != nil && info.Title == was.Title && info.Artist == was.Artist && info.Duration == was.Duration && info.Playing == was.Playing {
+		expected := was.Elapsed
+		if was.Playing {
+			expected += now.Sub(d.shownAt).Seconds()
+		}
+		same = math.Abs(info.Elapsed-expected) < 1
+	}
+	if same {
+		return nil, false
+	}
+	d.shown, d.shownAt = info, now
+	return info, true
+}
+
+// ! remote acts on a command from the media controls for the active player, and says whether it did.
+func (d *daemon) remote(ev media.Event) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	e := d.players[d.active]
+	switch {
+	case e == nil:
+		return false
+	case ev.Command == media.Next || ev.Command == media.Previous:
+		// ! The client steps on from a track that is still decoding too.
+		if e.owner == nil {
+			return false
+		}
+		e.owner.send(message{Player: d.active, Remote: ev.Command.String()})
+		return true
+	case e.track == nil:
+		return false
+	}
+	var err error
+	switch ev.Command {
+	case media.Play:
+		if !e.track.Playing() {
+			err = e.track.Toggle()
+		}
+	case media.Pause:
+		e.track.Pause()
+	case media.Toggle:
+		err = e.track.Toggle()
+	case media.Seek:
+		err = e.track.Seek(min(max(ev.At, 0), e.track.Duration()))
+	default:
+		return false
+	}
+	e.touched = true
+	if err != nil {
+		slog.Warn("media command failed", "command", ev.Command, "err", err)
+		return false
+	}
+	if e.owner != nil {
+		st := state(e)
+		e.sent, e.sentAt = st, time.Now()
+		e.owner.send(message{Player: d.active, State: &st})
+	}
+	return true
 }
 
 func (d *daemon) drop(id string, e *entry) {
@@ -274,6 +378,8 @@ func (d *daemon) handle(c *conn, r request) {
 		d.mu.Unlock()
 		d.open(c, r)
 		return
+	case "active":
+		d.active = r.Player
 	case "close":
 		if e := d.players[r.Player]; e != nil && (r.Gen == 0 || r.Gen == e.gen) {
 			d.drop(r.Player, e)
@@ -321,6 +427,7 @@ func (d *daemon) attach(c *conn, r request, reply *message) bool {
 		return false
 	}
 	e.owner, e.left = c, time.Time{}
+	e.title, e.artist = r.Title, r.Artist
 	e.track.SetVolume(r.Volume)
 	if r.Wave && e.wave == nil {
 		e.wave = wave.FromPCM(e.pcm, audio.SampleRate)
@@ -341,7 +448,7 @@ func (d *daemon) open(c *conn, r request) {
 	}
 	d.gen++
 	ctx, cancel := context.WithCancel(d.ctx)
-	e := &entry{path: r.Path, gen: d.gen, owner: c, cancel: cancel}
+	e := &entry{path: r.Path, title: r.Title, artist: r.Artist, gen: d.gen, owner: c, cancel: cancel}
 	d.players[r.Player] = e
 	d.mu.Unlock()
 	go func() {

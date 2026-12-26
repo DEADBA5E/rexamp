@@ -174,6 +174,8 @@ type host struct {
 	audio  backend
 	send   func(blockMessage) error
 	wait   sync.WaitGroup
+	// ! announcing is held while telling the backend the active player.
+	announcing sync.Mutex
 
 	mu        sync.Mutex
 	blocks    map[string]*block
@@ -200,10 +202,15 @@ func (h *host) receive(ctx context.Context, m hostMessage) {
 		h.count++
 		b.used = h.count
 	}
+	activated := false
 	if b.session != nil && (h.active == nil || m.Open != "" || m.Key != "" || m.Mouse != "") {
+		activated = h.active != b
 		h.active = b
 	}
 	h.mu.Unlock()
+	if activated {
+		h.announce()
+	}
 	deliver(b.done, b.inbox, m)
 }
 
@@ -230,7 +237,8 @@ func (h *host) start(ctx context.Context, m hostMessage) *block {
 		stop()
 		h.mu.Lock()
 		delete(h.blocks, id)
-		if h.active == b {
+		replaced := h.active == b
+		if replaced {
 			h.active = nil
 			for _, other := range h.blocks {
 				if other.session != nil {
@@ -239,6 +247,10 @@ func (h *host) start(ctx context.Context, m hostMessage) *block {
 			}
 		}
 		h.mu.Unlock()
+		// ! A helper that stops leaves the audio process its active player, for the next helper.
+		if replaced && server.Err() == nil {
+			h.announce()
+		}
 		if err == nil && server.Err() == nil {
 			err = h.send(blockMessage{Block: id, Closed: true})
 		}
@@ -258,6 +270,39 @@ func (h *host) play(ctx, server context.Context, b *block) error {
 		h.audio.Close(b.id)
 	}
 	return err
+}
+
+// ! remote takes next and previous from the media controls to the player they name, or else the
+// ! active one, which steps through its queue as the n and p keys do.
+func (h *host) remote(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case s := <-h.audio.Steps():
+			h.mu.Lock()
+			b := h.blocks[s.Player]
+			if b == nil || b.session == nil {
+				b = h.active
+			}
+			h.mu.Unlock()
+			if b != nil {
+				deliver(b.done, b.commands, command{Step: s.Direction})
+			}
+		}
+	}
+}
+
+// ! announce tells the backend which player is active. Calls take turns and each sends the
+// ! player active as it runs, so the last one sends the latest.
+func (h *host) announce() {
+	h.announcing.Lock()
+	defer h.announcing.Unlock()
+	id := ""
+	if b := h.player(); b != nil {
+		id = b.id
+	}
+	h.audio.Activate(id)
 }
 
 func (h *host) player() *block {
@@ -306,6 +351,7 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, dbPath string, audi
 			return nil
 		},
 	}
+	h.wait.Go(func() { h.remote(ctx) })
 	socket, err := control.SocketPath()
 	if err == nil {
 		err = control.Listen(ctx, socket, h.fromBrowser)
