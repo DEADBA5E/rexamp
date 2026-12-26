@@ -25,7 +25,7 @@ Then, in a Rex terminal:
 ## How it works
 
 1. **Blocks.** `rex/tracker.lua` gives Rex three blocks: `noah.tracker.pattern`, `noah.tracker.samples` and `noah.tracker.scopes`. Blocks with the same file share one song.
-2. **Helper.** The blocks talk to one background program, `rextracker serve`, which holds the songs, draws the blocks and plays the sound. The design comes from the [player](../player).
+2. **Helper.** The blocks talk to one background program, `rextracker serve`, which holds the songs, draws the blocks and plays the sound. The design comes from [rekordbox](../rekordbox).
 3. **Playback.** `internal/replay` is a Go port of [Micromod](https://github.com/martincameron/micromod) by Martin Cameron. `internal/s3m` does the same for his IBXM player's S3M support. Tests check that their output is identical to the C versions'.
 4. **Saving.** Ctrl+S writes the `.mod`. Unsaved changes are also kept in a hidden `.NAME.mod.autosave` file and come back when you reopen the song.
 
