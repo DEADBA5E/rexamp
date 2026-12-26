@@ -784,7 +784,7 @@ func (t *Table) goToPlaying() {
 	}
 	t.cursor = at
 	if at < t.offset || at >= t.offset+t.rows() {
-		t.offset = at - t.rows()/2
+		t.offset = max(0, at-t.rows()/2)
 	}
 }
 

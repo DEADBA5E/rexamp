@@ -439,3 +439,22 @@ func TestTableGoToPlayingCenters(t *testing.T) {
 		t.Errorf("cursor %d offset %d, want 20 %d", table.cursor, table.offset, 20-table.rows()/2)
 	}
 }
+
+func TestTableGoToPlayingNearTopWhileNarrow(t *testing.T) {
+	// ! Frame leaves the offset alone under 60 columns, so g must not make it negative.
+	entries := make([]library.Entry, 30)
+	for i := range entries {
+		id := fmt.Sprint(i)
+		entries[i] = library.Entry{ID: id, Path: "/" + id, BPM: float64(100 + i)}
+	}
+	table := &Table{Width: 80, Height: 10, Playing: "/1"}
+	table.Load([]library.Playlist{{Name: "All", Entries: entries}})
+	table.cursor, table.offset = 20, 15
+	table.Frame()
+	table.Width = 40
+	table.Handle(keys("g")[0])
+	table.Frame()
+	if table.cursor != 1 || table.offset != 0 {
+		t.Errorf("cursor %d offset %d, want 1 0", table.cursor, table.offset)
+	}
+}
