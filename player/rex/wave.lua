@@ -169,7 +169,7 @@ revive = function()
   for _, block in pairs(blocks) do
     if block.cache.error then
       block.cache.error = nil
-      send(block, block.cache.library and { library = block.state.library or "", playlist = block.state.playlist, tree = block.cache.tree, folded = block.state.folded } or {})
+      send(block, block.cache.library and { start = true, library = block.state.library or "", playlist = block.state.playlist, tree = block.cache.tree, folded = block.state.folded } or { start = true })
       if block.cache.width then send(block, { size = { block.cache.width, block.cache.height } }) end
       if block.state.path then
         send(block, { open = block.state.path, queue = block.state.queue, at = block.state.position or 0, paused = not block.state.playing, shuffle = block.state.shuffle })
@@ -213,11 +213,11 @@ local player = rex.block_type({
     blocks[self.id] = self
     self.cache.rows = {}
     if self.state.path then
-      send(self, { open = self.state.path, queue = self.state.queue, at = self.state.position or 0, paused = true, shuffle = self.state.shuffle })
+      send(self, { start = true, open = self.state.path, queue = self.state.queue, at = self.state.position or 0, paused = true, shuffle = self.state.shuffle })
     elseif self.options.path then
-      send(self, { open = self.options.path })
+      send(self, { start = true, open = self.options.path })
     else
-      send(self, {})
+      send(self, { start = true })
     end
   end,
   draw = draw,
@@ -377,6 +377,7 @@ local library = rex.block_type({
     blocks[self.id] = self
     self.cache.rows, self.cache.library = {}, true
     send(self, {
+      start = true,
       library = self.state.library or self.options.path or "",
       playlist = self.state.playlist or self.options.playlist,
     })
@@ -395,7 +396,7 @@ local tree = rex.block_type({
   create = function(self)
     blocks[self.id] = self
     self.cache.rows, self.cache.library, self.cache.tree = {}, true, true
-    send(self, { library = self.state.library or self.options.path or "", tree = true, folded = self.state.folded })
+    send(self, { start = true, library = self.state.library or self.options.path or "", tree = true, folded = self.state.folded })
   end,
   draw = draw,
   close = close,

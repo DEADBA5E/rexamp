@@ -22,7 +22,7 @@ func TestTreeControls(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := &host{blocks: map[string]*block{"player": {id: "player"}}}
+			h := &host{audio: newInProcess(1), blocks: map[string]*block{"player": {id: "player"}}}
 			for id, s := range tt.blocks {
 				b := &block{id: id, used: s.used}
 				b.browsing.Store(s.browsing)

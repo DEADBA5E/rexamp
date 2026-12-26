@@ -38,7 +38,7 @@ func TestCarriedTracks(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := &host{}
+			h := &host{audio: newInProcess(1)}
 			tt.steps(h)
 			if own, _ := h.carriedTo(from, false); own != nil {
 				t.Error("the first block was offered its own drag")
@@ -105,7 +105,7 @@ func TestStarMovesOn(t *testing.T) {
 			if tt.playing != "" {
 				player.session.playing.Store(filepath.Join(filepath.Dir(path), tt.playing))
 			}
-			b := testBrowser(t, &host{active: player}, &block{id: "list"}, path)
+			b := testBrowser(t, &host{audio: newInProcess(1), active: player}, &block{id: "list"}, path)
 			for _, key := range tt.keys {
 				e := ui.Event{Kind: ui.Rune, Rune: key}
 				if key == 'k' {
@@ -154,7 +154,7 @@ func TestOfferPlayer(t *testing.T) {
 			path := testLibrary(t)
 			var sent []blockMessage
 			list := &block{id: "list", send: func(m blockMessage) error { sent = append(sent, m); return nil }}
-			h := &host{}
+			h := &host{audio: newInProcess(1)}
 			b := testBrowser(t, h, list, path)
 			for i, e := range tt.events {
 				if tt.late && i > 0 {

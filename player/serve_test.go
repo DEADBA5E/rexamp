@@ -24,10 +24,10 @@ func TestServe(t *testing.T) {
 		name, input, want string
 		height            int
 	}{
-		{"empty", `{"block":"a","size":[60,10]}`, "", 10},
-		{"missing file", `{"block":"a","size":[60,6]}` + "\n" + `{"block":"a","open":"/missing.flac"}`, "no such file", 6},
-		{"skips bad lines", "not json\n" + `{"block":"a","size":[60,8]}`, "", 8},
-		{"two blocks", `{"block":"b","size":[60,4]}` + "\n" + `{"block":"a","size":[60,8]}`, "", 8},
+		{"empty", `{"block":"a","start":true,"size":[60,10]}`, "", 10},
+		{"missing file", `{"block":"a","start":true,"size":[60,6]}` + "\n" + `{"block":"a","open":"/missing.flac"}`, "no such file", 6},
+		{"skips bad lines", "not json\n" + `{"block":"a","start":true,"size":[60,8]}`, "", 8},
+		{"two blocks", `{"block":"b","start":true,"size":[60,4]}` + "\n" + `{"block":"a","start":true,"size":[60,8]}`, "", 8},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -76,6 +76,21 @@ func TestServe(t *testing.T) {
 				t.Errorf("height = %d, closed = %v, text = %q", height, closed, text)
 			}
 		})
+	}
+}
+
+func TestUnstartedBlocks(t *testing.T) {
+	for _, m := range []hostMessage{
+		{Block: "a", Mouse: "press"},
+		{Block: "a", Key: " "},
+		{Block: "a", Size: []int{60, 8}},
+		{Block: "a", Open: "/a.flac"},
+	} {
+		h := &host{audio: newInProcess(1), blocks: map[string]*block{}}
+		h.receive(t.Context(), m)
+		if len(h.blocks) != 0 || h.player() != nil {
+			t.Errorf("%+v started a block", m)
+		}
 	}
 }
 
@@ -193,14 +208,14 @@ func TestHelperRestartKeepsPlaying(t *testing.T) {
 	}
 
 	send, statuses, exit := helper(t, connect())
-	send(`{"block":"p","size":[60,8]}`)
+	send(`{"block":"p","start":true,"size":[60,8]}`)
 	send(`{"block":"p","open":` + strconv.Quote(path) + `}`)
 	waitFor(t, statuses, "the track played a second", func(s shown) bool { return s.Playing && s.Position >= 1 })
 	exit()
 
 	send, statuses, exit = helper(t, connect())
 	defer exit()
-	send(`{"block":"p","size":[60,8]}`)
+	send(`{"block":"p","start":true,"size":[60,8]}`)
 	// ! A block's create sends this after the plugin reloads: paused, which taking over the player overrides.
 	send(`{"block":"p","open":` + strconv.Quote(path) + `,"at":0,"paused":true}`)
 	s := waitFor(t, statuses, "the track plays on", func(s shown) bool { return s.Playing })
@@ -259,9 +274,9 @@ func TestMediaKeysReachTheActivePlayer(t *testing.T) {
 	}
 	send, statuses, exit := helper(t, connect())
 	defer exit()
-	send(`{"block":"a","size":[60,8]}`)
+	send(`{"block":"a","start":true,"size":[60,8]}`)
 	send(`{"block":"a","open":` + strconv.Quote(tracks["a1"]) + `}`)
-	send(`{"block":"b","size":[60,8]}`)
+	send(`{"block":"b","start":true,"size":[60,8]}`)
 	send(`{"block":"b","open":` + strconv.Quote(tracks["b1"]) + `}`)
 	for i := 0; len(clocks()) < 2 || !clocks()[1].Playing(); i++ {
 		if i == 500 {

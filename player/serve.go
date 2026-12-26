@@ -22,6 +22,7 @@ import (
 
 type hostMessage struct {
 	Block    string        `json:"block"`
+	Start    bool          `json:"start"`
 	Close    bool          `json:"close"`
 	Library  *string       `json:"library"`
 	Tree     bool          `json:"tree"`
@@ -198,6 +199,11 @@ func (h *host) receive(ctx context.Context, m hostMessage) {
 			b.stop()
 		}
 		h.mu.Unlock()
+		return
+	}
+	if b == nil && !m.Start {
+		h.mu.Unlock()
+		slog.Debug("ignoring message for a block that was never started", "block", m.Block)
 		return
 	}
 	if b == nil {
