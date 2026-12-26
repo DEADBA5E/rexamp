@@ -192,6 +192,7 @@ func TestHelperRestartKeepsPlaying(t *testing.T) {
 	send, statuses, exit = helper(t, connect())
 	defer exit()
 	send(`{"block":"p","size":[60,8]}`)
+	// ! A block's create sends this after the plugin reloads: paused, which taking over the player overrides.
 	send(`{"block":"p","open":` + strconv.Quote(path) + `,"at":0,"paused":true}`)
 	s := waitFor(t, statuses, "the track plays on", func(s status) bool { return s.Playing })
 	if s.Position < 1 || len(tracks()) != 1 {
