@@ -7,7 +7,8 @@ local helper, starting, partial = nil, false, ""
 local restarts = 0
 local revive
 
--- ! The helper draws for a dark theme. These are the same colours for a light one.
+-- ! The helper draws for a dark theme, and sends the wave's colors for both as "#dark|#light". These are the
+-- ! light theme's versions of the other colors it sends.
 local light = {
   ["#f0f0f0"] = "#1c1c1c",
   ["#8a8a8a"] = "#666666",
@@ -19,6 +20,8 @@ local light = {
 
 local function themed(color)
   if color == "" then return nil end
+  local dark, on_light = color:match("^(#%x+)|(#%x+)$")
+  if dark then return { light = on_light, dark = dark } end
   return light[color] and { light = light[color], dark = color } or color
 end
 

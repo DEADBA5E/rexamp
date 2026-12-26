@@ -13,7 +13,21 @@ import (
 	"rex-wave/internal/wave"
 )
 
-type color int32
+// ! color is a 24-bit sRGB color, or none. A themed color also holds, from lightShift up, the color to draw instead
+// ! on a light background; without one, the same color draws on both.
+type color int64
+
+// ! lightShift is where a themed color holds its light background's color.
+const lightShift = 32
+
+// ! themed returns a color drawn as dark on a dark background and as light on a light one.
+func themed(dark, light color) color { return dark | light<<lightShift }
+
+// ! dark returns the color c draws on a dark background.
+func (c color) dark() color { return c & 0xffffff }
+
+// ! light returns the color c draws on a light background, or none when it draws the same on both.
+func (c color) light() color { return c >> lightShift & 0xffffff }
 
 const (
 	none  color = 0
@@ -723,16 +737,26 @@ type Run struct {
 	Reverse                      bool
 }
 
+// ! hex returns c as Rex takes it: "#rrggbb", or for a themed color its dark and light sides as "#rrggbb|#rrggbb".
 func (c color) hex() string {
 	if c == none {
 		return ""
 	}
-	const digits = "0123456789abcdef"
-	b := [7]byte{'#'}
-	for i := range 6 {
-		b[1+i] = digits[c>>(20-4*i)&0xf]
+	var buf [15]byte
+	b := appendHex(buf[:0], c.dark())
+	if l := c.light(); l != none {
+		b = appendHex(append(b, '|'), l)
 	}
-	return string(b[:])
+	return string(b)
+}
+
+func appendHex(b []byte, c color) []byte {
+	const digits = "0123456789abcdef"
+	b = append(b, '#')
+	for i := range 6 {
+		b = append(b, digits[c>>(20-4*i)&0xf])
+	}
+	return b
 }
 
 func (rows Frame) Runs(y int) []Run {
@@ -790,7 +814,8 @@ func (rows Frame) Lines() []string {
 	return out
 }
 
-// ! appendSGR appends c's red, green and blue, each after a semicolon, as a terminal's 24-bit color takes them.
+// ! appendSGR appends the red, green and blue of c's dark side, each after a semicolon, as a terminal's 24-bit color
+// ! takes them.
 func (c color) appendSGR(b []byte) []byte {
 	for shift := 16; shift >= 0; shift -= 8 {
 		b = strconv.AppendUint(append(b, ';'), uint64(c>>shift&0xff), 10)

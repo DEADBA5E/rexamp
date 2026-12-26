@@ -201,3 +201,21 @@ func (s swatch) lab() lab {
 }
 
 func (s swatch) rgb() color { return s.lab().rgb() }
+
+// ! cusps holds, for each of chromaLimits' hues, the lightness at which sRGB shows the most chroma in that hue: where
+// ! the hue is most vivid.
+var cusps = func() (out [limitH + 1]float64) {
+	for i := range out {
+		best := 0
+		for j, c := range chromaLimits[i] {
+			if c > chromaLimits[i][best] {
+				best = j
+			}
+		}
+		out[i] = float64(best) / limitL
+	}
+	return out
+}()
+
+// ! cusp returns the lightness at which this hue is most vivid, read from cusps.
+func (h hue) cusp() float64 { return cusps[h.i] + (cusps[h.i+1]-cusps[h.i])*h.f }

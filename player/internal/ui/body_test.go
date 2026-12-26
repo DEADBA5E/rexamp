@@ -130,25 +130,27 @@ func TestCellsStraddlingTheBodyShowBothTonesInOrder(t *testing.T) {
 	}
 }
 
-func TestHaloIsDimmerInTheSameHue(t *testing.T) {
+func TestHaloRecedesInTheSameHue(t *testing.T) {
 	p := mix(column(90, 60, 40))
-	for m := 1; m < masks; m++ {
-		for _, x := range []int{1, 5} { // played, then ahead
-			tn := toneAt(x, 3)
-			body, ring := painted(&p, m, tn), painted(&p, m|halo, tn)
-			if ring.l >= body.l-0.04 || ring.l < haloFloor-0.01 {
-				t.Errorf("mask %d column %d: halo lightness %v against body %v", m, x, ring.l, body.l)
+	for g := range grounds {
+		for m := 1; m < masks; m++ {
+			for _, x := range []int{1, 5} { // played, then ahead
+				tn := toneAt(x, 3)
+				body, ring := painted(&p, m, tn, g), painted(&p, m|halo, tn, g)
+				if b, r := contrast(body.l, g), contrast(ring.l, g); r > 0.9*b || r < -0.01 {
+					t.Errorf("ground %d mask %d column %d: halo contrast %v against body %v", g, m, x, r, b)
+				}
+				if body.c > 0.03 && hueGap(ring.h, body.h) > 6 {
+					t.Errorf("ground %d mask %d column %d: halo hue %v against body %v", g, m, x, ring.h, body.h)
+				}
+				if body.c > 0.03 && ring.swatch().rel >= body.swatch().rel-0.03 {
+					t.Errorf("ground %d mask %d column %d: halo relative chroma %v against body %v", g, m, x, ring.swatch().rel, body.swatch().rel)
+				}
 			}
-			if body.c > 0.03 && hueGap(ring.h, body.h) > 6 {
-				t.Errorf("mask %d column %d: halo hue %v against body %v", m, x, ring.h, body.h)
+			ahead, played := painted(&p, m|halo, toneAt(5, 3), g), painted(&p, m|halo, toneAt(1, 3), g)
+			if a, b := contrast(ahead.l, g), contrast(played.l, g); b > 0.85*a {
+				t.Errorf("ground %d mask %d: played halo contrast %v against %v ahead", g, m, b, a)
 			}
-			if body.c > 0.03 && ring.swatch().rel >= body.swatch().rel-0.05 {
-				t.Errorf("mask %d column %d: halo relative chroma %v against body %v", m, x, ring.swatch().rel, body.swatch().rel)
-			}
-		}
-		ahead, played := painted(&p, m|halo, toneAt(5, 3)), painted(&p, m|halo, toneAt(1, 3))
-		if played.l >= ahead.l-0.05 {
-			t.Errorf("mask %d: played halo lightness %v against %v ahead", m, played.l, ahead.l)
 		}
 	}
 }
