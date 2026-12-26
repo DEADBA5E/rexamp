@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"golang.org/x/text/collate"
+
 	"rex-wave/internal/library"
 )
 
@@ -20,6 +22,9 @@ const (
 	ByArtist Sort = 'a'
 	ByTime   Sort = 'd'
 )
+
+// ! sortKeys are the keys that sort a table, one for each Sort.
+const sortKeys = "obktad"
 
 const (
 	keyTab    = 9
@@ -73,9 +78,18 @@ type Action struct {
 	Star, Best  bool
 }
 
+// ! aim is a press on a track's overview, which starts or seeks there on release in the same place.
+// ! x and y follow the pointer while the button is held.
+type aim struct {
+	row  string
+	x, y int
+}
+
 type tableRow struct {
 	library.Entry
-	number int
+	number                  int
+	titleKey, artistKey     string
+	titleLabel, artistLabel string
 }
 
 type prompt int
@@ -101,10 +115,15 @@ type Table struct {
 	shown                    []tableRow
 	marked                   map[int]bool
 	cursor, offset           int
-	scrubbing                string
+	indexing                 bool
+	aim                      aim
+	pinned                   *tablePin
 	pressed, over            int
 	dragging                 bool
 	playingPath, playingID   string
+	collator                 *collate.Collator
+	buffer                   collate.Buffer
+	helpOpen                 bool
 }
 
 func (t *Table) Load(lists []library.Playlist) {
@@ -197,7 +216,7 @@ func (t *Table) nextSet() Pick {
 func (t *Table) Advance() { t.move(1) }
 
 func (t *Table) Select(first, count int) {
-	t.marked = nil
+	t.marked, t.pinned = nil, nil
 	for i := range count {
 		if count > 1 {
 			t.mark(first + i + 1)
@@ -387,14 +406,17 @@ func (t *Table) refresh() {
 	}
 	t.shown, t.marked = nil, nil
 	if t.list < len(t.lists) {
-		words := strings.Fields(strings.ToLower(t.filter))
+		words := strings.Fields(fold(t.filter))
 		for i, e := range t.lists[t.list].Entries {
 			if !t.view.Shows(e.Archived) {
 				continue
 			}
-			text := strings.ToLower(fmt.Sprintf("%s %s %s %.2f", e.Title, e.Artist, e.Key, e.BPM))
+			text := fold(fmt.Sprintf("%s %s %s %.2f", e.Title, e.Artist, e.Key, e.BPM))
 			if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(text, w) }) {
-				t.shown = append(t.shown, tableRow{e, i + 1})
+				row := tableRow{Entry: e, number: i + 1}
+				row.titleKey, row.titleLabel = t.sortKey(e.Title)
+				row.artistKey, row.artistLabel = t.sortKey(e.Artist)
+				t.shown = append(t.shown, row)
 			}
 		}
 	}
@@ -424,16 +446,16 @@ func (t *Table) compare(a, b tableRow) int {
 	case ByKey:
 		c = compareKeys(a.Key, b.Key)
 	case ByTitle:
-		c = cmp.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title))
+		c = cmp.Compare(a.titleKey, b.titleKey)
 	case ByArtist:
-		c = cmp.Compare(strings.ToLower(a.Artist), strings.ToLower(b.Artist))
+		c = cmp.Compare(a.artistKey, b.artistKey)
 	case ByTime:
 		c = cmp.Compare(a.Duration, b.Duration)
 	}
 	if t.descending {
 		c = -c
 	}
-	return cmp.Or(c, cmp.Compare(a.BPM, b.BPM), compareKeys(a.Key, b.Key), cmp.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)))
+	return cmp.Or(c, cmp.Compare(a.BPM, b.BPM), compareKeys(a.Key, b.Key), cmp.Compare(a.titleKey, b.titleKey))
 }
 
 // ! Camelot keys: 2A sorts before 10A.
@@ -448,10 +470,12 @@ type tableColumn struct {
 	right    bool
 }
 
+// ! columns leave the right edge to the index bar, with a blank column before it.
 func (t *Table) columns() []tableColumn {
+	width := t.Width - t.barWidth() - 1
 	overview := max(10, min(t.Width/5, 32))
 	const fixed = 2 + 5 + 1 + 1 + 7 + 2 + 5 + 1 + 2 + 2 + 6
-	flexible := max(0, t.Width-fixed-overview)
+	flexible := max(0, width-fixed-overview)
 	title := flexible * 55 / 100
 	x := 9 + overview
 	return []tableColumn{
@@ -461,11 +485,11 @@ func (t *Table) columns() []tableColumn {
 		{"Key", ByKey, x + 9, 5, false},
 		{"Title", ByTitle, x + 15, title, false},
 		{"Artist", ByArtist, x + 17 + title, flexible - title, false},
-		{"Time", ByTime, t.Width - 6, 6, true},
+		{"Time", ByTime, width - 6, 6, true},
 	}
 }
 
-func (t *Table) rows() int { return max(1, t.Height-tableTop-1) }
+func (t *Table) rows() int { return max(1, t.Height-tableTop-t.footer().rows()) }
 
 func (t *Table) move(delta int) {
 	t.cursor = max(0, min(t.cursor+delta, len(t.shown)-1))
@@ -473,7 +497,7 @@ func (t *Table) move(delta int) {
 
 func (t *Table) pick(list int) {
 	t.list = list
-	t.offset = 0
+	t.offset, t.pinned = 0, nil
 	t.refresh()
 }
 
@@ -484,7 +508,7 @@ func (t *Table) search(text string) {
 }
 
 func (t *Table) Handle(e Event) Action {
-	t.Message, t.Notice = "", ""
+	t.Message, t.Notice, t.pinned = "", "", nil
 	action, err := t.handle(e)
 	if err != nil {
 		t.Message = err.Error()
@@ -512,8 +536,12 @@ func (t *Table) handle(e Event) (action Action, err error) {
 	case Press:
 		action.Pick = t.press(e)
 	case Drag:
-		if t.scrubbing != "" {
-			action.Pick = t.scrub(e.X)
+		if t.indexing {
+			t.jumpBar(e.Y)
+			return action, nil
+		}
+		if t.aim.row != "" {
+			t.aim.x, t.aim.y = e.X, e.Y
 		}
 		t.drag(e)
 	case Release:
@@ -524,7 +552,9 @@ func (t *Table) handle(e Event) (action Action, err error) {
 	return action, nil
 }
 
-func (t *Table) letGo() { t.scrubbing, t.pressed, t.over, t.dragging = "", 0, 0, false }
+func (t *Table) letGo() {
+	t.aim, t.pressed, t.over, t.dragging, t.indexing = aim{}, 0, 0, false, false
+}
 
 func (t *Table) press(e Event) Pick {
 	t.letGo()
@@ -535,13 +565,16 @@ func (t *Table) press(e Event) Pick {
 				t.pick(tab.list)
 			}
 		}
+	case t.onBar(e.X, e.Y):
+		t.indexing = true
+		t.jumpBar(e.Y)
 	case e.Y == 1:
 		for _, c := range t.columns() {
 			if c.sort != 0 && e.X >= c.x && e.X < c.x+c.width {
 				t.Sort(c.sort)
 			}
 		}
-	case e.Y < t.Height-1 && at < len(t.shown):
+	case e.Y-tableTop < t.rows() && at < len(t.shown):
 		row := t.shown[at]
 		if e.Shift {
 			for i := min(t.cursor, at); i <= max(t.cursor, at); i++ {
@@ -554,8 +587,8 @@ func (t *Table) press(e Event) Pick {
 		}
 		t.cursor = at
 		if c := t.columns()[overviewColumn]; e.X >= c.x && e.X < c.x+c.width {
-			t.scrubbing = row.ID
-			return Pick{Path: row.Path, At: t.overviewTime(row, e.X), Seek: row.ID == t.playingTrack(), From: t.place(row)}
+			t.aim = aim{row.ID, e.X, e.Y}
+			return Pick{}
 		}
 		t.pressed = at + 1
 	}
@@ -598,6 +631,15 @@ func (t *Table) landing(y int) int {
 }
 
 func (t *Table) release(e Event) (action Action, err error) {
+	if t.aim.row != "" {
+		t.aim.x, t.aim.y = e.X, e.Y
+		row, ok := t.aimed()
+		t.letGo()
+		if ok {
+			action.Pick = Pick{Path: row.Path, At: t.overviewTime(row, e.X), Seek: row.ID == t.playingTrack(), From: t.place(row)}
+		}
+		return action, nil
+	}
 	pressed, dragged := t.pressed, t.dragging
 	at := 0
 	if pressed > 0 {
@@ -617,12 +659,14 @@ func (t *Table) release(e Event) (action Action, err error) {
 	return action, err
 }
 
-func (t *Table) scrub(x int) Pick {
-	at := slices.IndexFunc(t.shown, func(e tableRow) bool { return e.ID == t.scrubbing })
-	if at < 0 {
-		return Pick{}
+// ! aimed is the track a press on its overview would start, while the pointer is still on that overview.
+func (t *Table) aimed() (tableRow, bool) {
+	at := slices.IndexFunc(t.shown, func(e tableRow) bool { return e.ID == t.aim.row })
+	c := t.columns()[overviewColumn]
+	if at < 0 || t.aim.y != at-t.offset+tableTop || t.aim.x < c.x || t.aim.x >= c.x+c.width {
+		return tableRow{}, false
 	}
-	return Pick{At: t.overviewTime(t.shown[at], x), Seek: true}
+	return t.shown[at], true
 }
 
 func (t *Table) overviewTime(e tableRow, x int) float64 {
@@ -637,7 +681,7 @@ func (t *Table) key(r rune) (action Action, err error) {
 	case r == KeyUndo:
 		action.Undo = true
 	case r == keyEscape:
-		t.prompt, t.name, t.marked = noPrompt, "", nil
+		t.prompt, t.name, t.marked, t.helpOpen = noPrompt, "", nil, false
 		t.letGo()
 		if t.filter != "" {
 			t.filter = ""
@@ -645,6 +689,8 @@ func (t *Table) key(r rune) (action Action, err error) {
 		}
 	case t.prompt == namePrompt:
 		return t.typeName(r), nil
+	case r == '?' && t.prompt == noPrompt:
+		t.helpOpen = !t.helpOpen
 	case r == ' ' && t.prompt == noPrompt && t.Playing != "":
 		action.Toggle = true
 	case r == keyEnter || r == ' ' && t.prompt == noPrompt:
@@ -666,7 +712,7 @@ func (t *Table) key(r rune) (action Action, err error) {
 		}
 	case t.prompt == findPrompt && r >= ' ':
 		t.search(t.filter + string(r))
-	case strings.ContainsRune("obktad", r):
+	case strings.ContainsRune(sortKeys, r):
 		t.Sort(Sort(r))
 	default:
 		return t.command(r)
@@ -723,6 +769,8 @@ func (t *Table) command(r rune) (action Action, err error) {
 	case 'E':
 		t.view = (t.view + 1) % 3
 		t.refreshInPlace()
+	case 'g':
+		t.goToPlaying()
 	case 'u':
 		action.Undo = true
 	case keyBackspace:
@@ -745,6 +793,24 @@ func (t *Table) playingTrack() string {
 		}
 	}
 	return t.playingID
+}
+
+// ! goToPlaying selects the playing track, centering it if its row is off screen.
+func (t *Table) goToPlaying() {
+	if t.Playing == "" {
+		t.Notice = "Nothing is playing"
+		return
+	}
+	playing := t.playingTrack()
+	at := slices.IndexFunc(t.shown, func(r tableRow) bool { return r.ID == playing })
+	if at < 0 {
+		t.Notice = "The playing track isn't in this view"
+		return
+	}
+	t.cursor = at
+	if at < t.offset || at >= t.offset+t.rows() {
+		t.offset = at - t.rows()/2
+	}
 }
 
 type tab struct {
@@ -785,25 +851,18 @@ func (t *Table) tabs() []tab {
 				name += " (" + strings.Join(notes, ", ") + ")"
 			}
 		}
-		width := len([]rune(name))
+		width := textWidth(name)
 		tabs = append(tabs, tab{tableColumn{name: name, x: x, width: width}, i})
 		x += width + 3
 	}
 	return tabs
 }
 
-func fit(text string, width int) string {
-	if r := []rune(text); len(r) > width {
-		return string(r[:max(0, width-1)]) + "…"
-	}
-	return text
-}
-
 func (c tableColumn) put(row []cell, text string, fg color) {
 	text = fit(text, c.width)
 	x := c.x
 	if c.right {
-		x += c.width - len([]rune(text))
+		x += c.width - textWidth(text)
 	}
 	put(row, x, text, fg)
 }
@@ -818,8 +877,7 @@ func (t *Table) Frame() Frame {
 		}
 		return rows
 	}
-	t.offset = max(0, min(t.offset, t.cursor, len(t.shown)-t.rows()))
-	t.offset = max(t.offset, t.cursor-t.rows()+1)
+	t.scroll()
 
 	for _, tab := range t.tabs() {
 		tint := gray
@@ -838,6 +896,7 @@ func (t *Table) Frame() Frame {
 		c.put(rows[1], name, tint)
 	}
 	playing := t.playingTrack()
+	aimed, aiming := t.aimed()
 	for y := range min(t.rows(), len(t.shown)-t.offset) {
 		row, e := rows[tableTop+y], t.shown[t.offset+y]
 		tint := white
@@ -862,15 +921,25 @@ func (t *Table) Frame() Frame {
 		if e.BPM > 0 {
 			bpm = fmt.Sprintf("%.2f", e.BPM)
 		}
-		if c := columns[overviewColumn]; e.Overview != nil {
+		if c := columns[overviewColumn]; c.width > 0 {
 			head := -1
-			if e.ID == playing {
+			if e.ID == playing && e.Duration > 0 {
 				head = min(int(t.Position/e.Duration*float64(c.width)), c.width-1)
 			}
-			drawMini(row[c.x:c.x+c.width], e.Overview, e.Duration, head)
+			if e.Overview != nil {
+				drawMini(row[c.x:c.x+c.width], e.Overview, e.Duration, head)
+			} else {
+				drawFlat(row[c.x:c.x+c.width], head)
+			}
 		}
 		for i, text := range []string{fmt.Sprint(e.number), "", bpm, e.Key, e.Title, e.Artist, clock(e.Duration)} {
 			columns[i].put(row, text, tint)
+		}
+		if aiming && e.ID == aimed.ID {
+			row[t.aim.x] = cell{ch: '│', fg: white}
+			c := columns[len(columns)-1]
+			put(row, c.x, strings.Repeat(" ", c.width), none)
+			c.put(row, "▸"+clock(t.overviewTime(e, t.aim.x)), white)
 		}
 		tint = none
 		switch {
@@ -879,7 +948,8 @@ func (t *Table) Frame() Frame {
 		case t.offset+y == t.cursor && t.over == 0, t.marked[e.number]:
 			tint = selection
 		}
-		for x := range row {
+		// ! The edge columns keep no background, which Rex would spill into the pane's padding.
+		for x := 1; x < t.Width-t.barWidth(); x++ {
 			row[x].bg = tint
 		}
 	}
@@ -892,12 +962,18 @@ func (t *Table) Frame() Frame {
 	} else if len(t.shown) == 0 && t.filter == "" && t.Playlist().ID != "" {
 		put(rows[tableTop], 2, "Drag tracks here from another block, or copy with y and paste with v", gray)
 	}
-	footer, tint := t.footer()
-	put(rows[t.Height-1], 0, fit(footer, t.Width), tint)
+	t.drawBar(rows)
+	t.footer().draw(rows)
 	return rows
 }
 
-func (t *Table) footer() (string, color) {
+func (t *Table) footer() footer {
+	text, tint := t.message()
+	return newFooter(t.help(), t.Width, t.Height-tableTop-1, t.helpOpen, text, tint)
+}
+
+// ! message is what takes the last row from the help, if anything.
+func (t *Table) message() (string, color) {
 	tracks := func(n int) string {
 		if n == 1 {
 			return "1 track"
@@ -909,6 +985,15 @@ func (t *Table) footer() (string, color) {
 		return t.Message, red
 	case t.prompt == namePrompt:
 		return "New playlist: " + t.name + "▏", white
+	case t.aim.row != "":
+		row, ok := t.aimed()
+		switch {
+		case !ok:
+			return "Release here to cancel", white
+		case row.ID == t.playingTrack():
+			return "Release to seek to " + clock(t.overviewTime(row, t.aim.x)) + "  esc cancel", white
+		}
+		return "Release to start " + row.Title + " at " + clock(t.overviewTime(row, t.aim.x)) + "  esc cancel", white
 	case t.dragging && t.over > 0:
 		return fmt.Sprintf("Move %s here", tracks(len(t.selection()))), white
 	case t.dragging:
@@ -921,12 +1006,32 @@ func (t *Table) footer() (string, color) {
 		return fmt.Sprintf("/%s   %d found", t.filter, len(t.shown)), white
 	case len(t.marked) > 0:
 		return tracks(len(t.marked)) + " marked: drag, y copy, esc clear", white
-	case t.view == library.Archived:
-		return "Only archived tracks  ↵ play  space pause  e restore  E show everything", white
-	case t.view == library.Everything:
-		return "Archived tracks too  ↵ play  space pause  e archive or restore  E hide archived", white
-	case t.Playlist().ID == "":
-		return "↵ play  space pause  s star  S best  e archive  E view  b k t a d o sort  / find  ⇥ playlist  x mark  y copy  n new playlist  q", faint
 	}
-	return "↵ play  space pause  s star  S best  e archive  . next set  E view  ⇧↑↓ move  x mark  y copy  v paste  ⌫ remove  ^z undo  w open beside  n new", faint
+	return "", none
+}
+
+// ! help lists the library's actions, most used first. The archive views lead with what e and E do there, and the
+// ! list of every track leaves out the actions that only work in a playlist.
+func (t *Table) help() help {
+	var h help
+	archive, view := "e archive", "E view"
+	switch t.view {
+	case library.Archived:
+		h.note, archive, view = "Only archived tracks", "e restore", "E show everything"
+	case library.Everything:
+		h.note, archive, view = "Archived tracks too", "e archive or restore", "E hide archived"
+	}
+	h.actions = []string{"↵ play", "space pause", "g go to playing", "s star", "S best", archive, ". next set", view}
+	if h.note != "" {
+		h.actions = []string{"↵ play", "space pause", archive, view, "g go to playing", "s star", "S best", ". next set"}
+	}
+	if t.Playlist().ID == "" {
+		h.actions = append(h.actions, "b k t a d o sort", "/ find", "⇥ playlist", "x mark", "y copy", "n new playlist", "^z undo")
+	} else {
+		h.actions = append(h.actions, "⇧↑↓ move", "x mark", "y copy", "v paste", "⌫ remove", "^z undo", "w open beside",
+			"n new playlist", "b k t a d o sort", "/ find", "⇥ playlist")
+	}
+	h.actions = append(h.actions, "q quit")
+	h.spelled = map[string][]string{"b k t a d o sort": {"sort: bpm key title artist duration order"}}
+	return h
 }
