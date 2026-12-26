@@ -97,6 +97,7 @@ type Table struct {
 	sort                     Sort
 	descending               bool
 	filter, name             string
+	searched                 map[string]searchText
 	prompt                   prompt
 	shown                    []tableRow
 	marked                   map[int]bool
@@ -387,12 +388,12 @@ func (t *Table) refresh() {
 	}
 	t.shown, t.marked = nil, nil
 	if t.list < len(t.lists) {
-		words := strings.Fields(strings.ToLower(t.filter))
+		words := strings.Fields(fold(t.filter))
 		for i, e := range t.lists[t.list].Entries {
 			if !t.view.Shows(e.Archived) {
 				continue
 			}
-			text := strings.ToLower(fmt.Sprintf("%s %s %s %.2f", e.Title, e.Artist, e.Key, e.BPM))
+			text := t.searchable(e)
 			if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(text, w) }) {
 				t.shown = append(t.shown, tableRow{e, i + 1})
 			}
