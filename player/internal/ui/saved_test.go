@@ -237,6 +237,16 @@ func TestTableViewCursorOutOfView(t *testing.T) {
 	}
 }
 
+func TestTableViewNegativeOffset(t *testing.T) {
+	// ! Frame leaves the offset alone under 60 columns, so Saved can see one below zero.
+	table := longTable(8)
+	table.Width = 40
+	table.cursor, table.offset = 1, -3
+	if v := table.Saved(); v.Top != (Spot{}) || v.Offset != 0 {
+		t.Errorf("top %+v offset %d, want none", v.Top, v.Offset)
+	}
+}
+
 func TestTreeViewKeepsTheScroll(t *testing.T) {
 	tree := newTree()
 	tree.Height = 5
