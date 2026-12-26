@@ -57,6 +57,23 @@ func rank(label string) byte {
 
 // ! sortKey orders a title or artist and gives its label. Both skip leading punctuation and spaces, so "(All's Well)" and "...and Ever" file under A. A leading symbol counts, as $ in "$EX" or ≈ does, so those titles file under #, and text that is all punctuation sorts under # by all of it. The label only takes folding that character. The key starts with the label's rank, so each label covers one run of rows whatever the collation does with letters such as þ, then holds the collation key of the rest: case, width and accents ignored, and digits compared as numbers, so Track 2 sorts before Track 10.
 func (t *Table) sortKey(text string) (key, label string) {
+	if k, ok := t.sortKeys[text]; ok {
+		return k.key, k.label
+	}
+	key, label = t.collateKey(text)
+	if t.sortKeys == nil {
+		t.sortKeys = map[string]sortEntry{}
+	}
+	t.sortKeys[text] = sortEntry{key, label}
+	return key, label
+}
+
+// ! sortEntry is a title's or artist's sort key and label, kept per text because collating is the costliest part of
+// ! listing rows.
+type sortEntry struct{ key, label string }
+
+// ! collateKey works out what sortKey returns.
+func (t *Table) collateKey(text string) (key, label string) {
 	if from := strings.IndexFunc(text, decides); from >= 0 {
 		text = text[from:]
 	}

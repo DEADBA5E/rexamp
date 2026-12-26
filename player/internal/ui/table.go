@@ -111,6 +111,7 @@ type Table struct {
 	dragging                 bool
 	playingPath, playingID   string
 	collator                 *collate.Collator
+	sortKeys                 map[string]sortEntry
 	buffer                   collate.Buffer
 }
 
