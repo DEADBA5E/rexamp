@@ -52,3 +52,13 @@ func drawMini(row []cell, w *wave.Wave, duration float64, head int) {
 		row[x] = cell{ch: '▁' + rune(min(7, int(level/loudest*8))), fg: tint}
 	}
 }
+
+// ! drawFlat stands in for the overview of a track that has none: a faint line, with the playhead when the track is playing.
+func drawFlat(row []cell, head int) {
+	for x := range row {
+		row[x] = cell{ch: '─', fg: faint}
+	}
+	if head >= 0 && head < len(row) {
+		row[head] = cell{ch: '┃', fg: red}
+	}
+}
