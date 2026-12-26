@@ -197,3 +197,18 @@ func TestShrink(t *testing.T) {
 		t.Error("an undecodable picture changed")
 	}
 }
+
+func TestShrinkNoWidth(t *testing.T) {
+	var tall bytes.Buffer
+	jpeg.Encode(&tall, image.NewRGBA(image.Rect(0, 0, 8, 700)), nil)
+	pic := tall.Bytes()
+	sof := bytes.Index(pic, []byte{0xff, 0xc0})
+	if sof < 0 {
+		t.Fatal("no SOF0 marker")
+	}
+	// ! SOF0 holds the precision, then the height and the width.
+	binary.BigEndian.PutUint16(pic[sof+7:], 0)
+	if !bytes.Equal(Shrink(pic, 600), pic) {
+		t.Error("a picture with no width changed")
+	}
+}

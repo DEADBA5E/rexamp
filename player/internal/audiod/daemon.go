@@ -21,6 +21,9 @@ import (
 	"rex-wave/internal/wave"
 )
 
+// ! fromPCM works out a track's wave, and is replaced only in tests.
+var fromPCM = wave.FromPCM
+
 // ! ErrRunning means another audio process holds the lock, so this one has nothing to do.
 var ErrRunning = errors.New("another audio process is running")
 
@@ -105,6 +108,19 @@ func (c *conn) send(m message) {
 	c.SetWriteDeadline(time.Now().Add(2 * time.Second))
 	if err := c.enc.Encode(m); err != nil {
 		c.Close()
+	}
+}
+
+// ! outgoing is a message to send once the daemon's lock is released, since a client that has stopped reading holds
+// ! a send for up to its write deadline.
+type outgoing struct {
+	to *conn
+	m  message
+}
+
+func sendAll(out []outgoing) {
+	for _, o := range out {
+		o.to.send(o.m)
 	}
 }
 
@@ -234,16 +250,18 @@ func (d *daemon) read(c *conn) {
 // ! whether the process should exit.
 func (d *daemon) tick(now time.Time) bool {
 	d.mu.Lock()
-	exit := d.update(now)
+	exit, out := d.update(now)
 	info, publish := d.nowPlaying(now)
 	d.mu.Unlock()
+	sendAll(out)
 	if publish {
 		d.Media.Publish(info)
 	}
 	return exit
 }
 
-func (d *daemon) update(now time.Time) bool {
+// ! update returns the states to push along with whether to exit.
+func (d *daemon) update(now time.Time) (exit bool, out []outgoing) {
 	for id, e := range d.players {
 		if e.owner == nil && now.Sub(e.left) >= d.Grace {
 			d.drop(id, e)
@@ -255,17 +273,17 @@ func (d *daemon) update(now time.Time) bool {
 		st := state(e)
 		if st.Playing != e.sent.Playing || st.Ended != e.sent.Ended || st.Error != e.sent.Error || now.Sub(e.sentAt) >= 500*time.Millisecond {
 			e.sent, e.sentAt = st, now
-			e.owner.send(message{Player: id, State: &st})
+			out = append(out, outgoing{e.owner, message{Player: id, State: &st}})
 		}
 	}
 	if len(d.players) > 0 {
 		d.empty = time.Time{}
-		return false
+		return false, out
 	}
 	if d.empty.IsZero() {
 		d.empty = now
 	}
-	return len(d.conns) == 0 && d.served || now.Sub(d.empty) >= d.Idle
+	return len(d.conns) == 0 && d.served || now.Sub(d.empty) >= d.Idle, out
 }
 
 // ! nowPlaying is the Now Playing info for the active player, nil when it has no track, and
@@ -299,20 +317,26 @@ func (d *daemon) nowPlaying(now time.Time) (*media.Info, bool) {
 // ! remote acts on a command from the media controls for the active player, and says whether it did.
 func (d *daemon) remote(ev media.Event) bool {
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	ok, out := d.command(ev)
+	d.mu.Unlock()
+	sendAll(out)
+	return ok
+}
+
+// ! command is remote under the daemon's lock, returning what to send.
+func (d *daemon) command(ev media.Event) (bool, []outgoing) {
 	e := d.players[d.active]
 	switch {
 	case e == nil:
-		return false
+		return false, nil
 	case ev.Command == media.Next || ev.Command == media.Previous:
 		// ! The client steps on from a track that is still decoding too.
 		if e.owner == nil {
-			return false
+			return false, nil
 		}
-		e.owner.send(message{Player: d.active, Remote: ev.Command.String()})
-		return true
+		return true, []outgoing{{e.owner, message{Player: d.active, Remote: ev.Command.String()}}}
 	case e.track == nil:
-		return false
+		return false, nil
 	}
 	var err error
 	switch ev.Command {
@@ -327,19 +351,19 @@ func (d *daemon) remote(ev media.Event) bool {
 	case media.Seek:
 		err = e.track.Seek(min(max(ev.At, 0), e.track.Duration()))
 	default:
-		return false
+		return false, nil
 	}
 	e.touched = true
 	if err != nil {
 		slog.Warn("media command failed", "command", ev.Command, "err", err)
-		return false
+		return false, nil
 	}
-	if e.owner != nil {
-		st := state(e)
-		e.sent, e.sentAt = st, time.Now()
-		e.owner.send(message{Player: d.active, State: &st})
+	if e.owner == nil {
+		return true, nil
 	}
-	return true
+	st := state(e)
+	e.sent, e.sentAt = st, time.Now()
+	return true, []outgoing{{e.owner, message{Player: d.active, State: &st}}}
 }
 
 func (d *daemon) drop(id string, e *entry) {
@@ -382,11 +406,10 @@ func (d *daemon) handle(c *conn, r request) {
 		d.served = true
 		reply.Version, reply.PID = d.Version, os.Getpid()
 	case "open":
-		if d.attach(c, r, &reply) {
-			break
-		}
 		d.mu.Unlock()
-		d.open(c, r)
+		if !d.attach(c, r) {
+			d.open(c, r)
+		}
 		return
 	case "active":
 		d.active = r.Player
@@ -431,23 +454,55 @@ func (d *daemon) handle(c *conn, r request) {
 }
 
 // ! attach gives c the player that already plays r.Path under r.Player, if r asks for it and there is one.
-func (d *daemon) attach(c *conn, r request, reply *message) bool {
+// ! It takes the player over at once, so that requests c sends next act on it and the player outlives Grace.
+// ! A missing wave, which takes a while for a long track, is worked out in its own goroutine, so the reply
+// ! comes from there and c's other requests go on meanwhile. If the player is closed or opens another track
+// ! by then, the reply is an error, as it is for open.
+func (d *daemon) attach(c *conn, r request) bool {
+	if !r.Attach {
+		return false
+	}
+	d.mu.Lock()
 	e := d.players[r.Player]
-	if !r.Attach || e == nil || e.path != r.Path || e.track == nil {
+	if e == nil || e.path != r.Path || e.track == nil {
+		d.mu.Unlock()
 		return false
 	}
 	e.owner, e.left = c, time.Time{}
 	e.title, e.artist = r.Title, r.Artist
 	e.track.SetVolume(r.Volume)
-	if r.Wave && e.wave == nil {
-		e.wave = wave.FromPCM(e.pcm, audio.SampleRate)
+	w, pcm := e.wave, e.pcm
+	d.mu.Unlock()
+	reply := func() {
+		if r.Wave && w == nil {
+			w = fromPCM(pcm, audio.SampleRate)
+		}
+		m := message{Re: r.ID}
+		d.mu.Lock()
+		if d.players[r.Player] != e {
+			d.mu.Unlock()
+			m.Error = "the player opened another track"
+			c.send(m)
+			return
+		}
+		if r.Wave && e.wave == nil {
+			e.wave = w
+		}
+		st := state(e)
+		e.sent, e.sentAt = st, time.Now()
+		m.State, m.Attached = &st, e.touched
+		w = e.wave
+		d.mu.Unlock()
+		if r.Wave {
+			m.Wave = encodeWave(w)
+		}
+		c.send(m)
 	}
-	if r.Wave {
-		reply.Wave = encodeWave(e.wave)
+	if r.Wave && w == nil {
+		go reply()
+	} else {
+		reply()
 	}
-	st := state(e)
-	e.sent, e.sentAt = st, time.Now()
-	reply.State, reply.Attached = &st, e.touched
 	return true
 }
 
@@ -463,7 +518,7 @@ func (d *daemon) open(c *conn, r request) {
 	d.mu.Unlock()
 	if d.Media != nil && d.Artwork != nil {
 		go func() {
-			pic := d.Artwork(r.Path)
+			pic := d.cover(r.Path)
 			d.mu.Lock()
 			e.artwork = pic
 			d.mu.Unlock()
@@ -478,7 +533,7 @@ func (d *daemon) open(c *conn, r request) {
 		}
 		var w *wave.Wave
 		if err == nil && r.Wave {
-			w = wave.FromPCM(pcm, audio.SampleRate)
+			w = fromPCM(pcm, audio.SampleRate)
 		}
 		d.mu.Lock()
 		switch {
@@ -501,6 +556,18 @@ func (d *daemon) open(c *conn, r request) {
 		}
 		c.send(reply)
 	}()
+}
+
+// ! cover is Artwork's picture for path, nil when Artwork panics: a file that breaks the lookup
+// ! loses its cover, not the audio process.
+func (d *daemon) cover(path string) (pic []byte) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Error("finding the cover failed", "path", path, "panic", p, "stack", string(debug.Stack()))
+			pic = nil
+		}
+	}()
+	return d.Artwork(path)
 }
 
 // ! Run is `wave audio`: it serves on the user's socket through the speakers.
