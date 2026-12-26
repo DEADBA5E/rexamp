@@ -29,7 +29,7 @@ type screen struct {
 func openScreen() (*screen, error) {
 	old, err := term.MakeRaw(int(os.Stdin.Fd()))
 	if err != nil {
-		return nil, fmt.Errorf("wave needs a terminal: %w", err)
+		return nil, fmt.Errorf("rekordbox needs a terminal: %w", err)
 	}
 	s := &screen{events: make(chan ui.Event, 64), sizes: make(chan size, 1), old: old}
 	go s.readEvents()
