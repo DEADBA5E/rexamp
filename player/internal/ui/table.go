@@ -1029,6 +1029,6 @@ func (t *Table) help() help {
 			"n new playlist", "b k t a d o sort", "/ find", "⇥ playlist")
 	}
 	h.actions = append(h.actions, "q quit")
-	h.spelled = map[string][]string{"b k t a d o sort": {"(b)pm", "(k)ey", "(t)itle", "(a)rtist", "(d)uration", "(o)rder"}}
+	h.spelled = map[string][]string{"b k t a d o sort": {"sort: bpm key title artist duration order"}}
 	return h
 }
