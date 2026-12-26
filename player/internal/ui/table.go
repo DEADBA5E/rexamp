@@ -111,6 +111,7 @@ type Table struct {
 	sort                     Sort
 	descending               bool
 	filter, name             string
+	searched                 map[string]searchText
 	prompt                   prompt
 	shown                    []tableRow
 	marked                   map[int]bool
@@ -122,6 +123,7 @@ type Table struct {
 	dragging                 bool
 	playingPath, playingID   string
 	collator                 *collate.Collator
+	sortKeys                 map[string]sortEntry
 	buffer                   collate.Buffer
 	helpOpen                 bool
 }
@@ -411,7 +413,7 @@ func (t *Table) refresh() {
 			if !t.view.Shows(e.Archived) {
 				continue
 			}
-			text := fold(fmt.Sprintf("%s %s %s %.2f", e.Title, e.Artist, e.Key, e.BPM))
+			text := t.searchable(e)
 			if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(text, w) }) {
 				row := tableRow{Entry: e, number: i + 1}
 				row.titleKey, row.titleLabel = t.sortKey(e.Title)
@@ -809,7 +811,7 @@ func (t *Table) goToPlaying() {
 	}
 	t.cursor = at
 	if at < t.offset || at >= t.offset+t.rows() {
-		t.offset = at - t.rows()/2
+		t.offset = max(0, at-t.rows()/2)
 	}
 }
 
@@ -895,6 +897,7 @@ func (t *Table) Frame() Frame {
 		}
 		c.put(rows[1], name, tint)
 	}
+	edge := t.Width - t.barWidth()
 	playing := t.playingTrack()
 	aimed, aiming := t.aimed()
 	for y := range min(t.rows(), len(t.shown)-t.offset) {
@@ -949,7 +952,7 @@ func (t *Table) Frame() Frame {
 			tint = selection
 		}
 		// ! The edge columns keep no background, which Rex would spill into the pane's padding.
-		for x := 1; x < t.Width-t.barWidth(); x++ {
+		for x := 1; x < edge; x++ {
 			row[x].bg = tint
 		}
 	}
