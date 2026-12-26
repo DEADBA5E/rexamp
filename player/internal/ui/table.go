@@ -119,6 +119,7 @@ type Table struct {
 	playingPath, playingID   string
 	collator                 *collate.Collator
 	buffer                   collate.Buffer
+	helpOpen                 bool
 }
 
 func (t *Table) Load(lists []library.Playlist) {
@@ -484,7 +485,7 @@ func (t *Table) columns() []tableColumn {
 	}
 }
 
-func (t *Table) rows() int { return max(1, t.Height-tableTop-1) }
+func (t *Table) rows() int { return max(1, t.Height-tableTop-t.footer().rows()) }
 
 func (t *Table) move(delta int) {
 	t.cursor = max(0, min(t.cursor+delta, len(t.shown)-1))
@@ -569,7 +570,7 @@ func (t *Table) press(e Event) Pick {
 				t.Sort(c.sort)
 			}
 		}
-	case e.Y < t.Height-1 && at < len(t.shown):
+	case e.Y-tableTop < t.rows() && at < len(t.shown):
 		row := t.shown[at]
 		if e.Shift {
 			for i := min(t.cursor, at); i <= max(t.cursor, at); i++ {
@@ -676,7 +677,7 @@ func (t *Table) key(r rune) (action Action, err error) {
 	case r == KeyUndo:
 		action.Undo = true
 	case r == keyEscape:
-		t.prompt, t.name, t.marked = noPrompt, "", nil
+		t.prompt, t.name, t.marked, t.helpOpen = noPrompt, "", nil, false
 		t.letGo()
 		if t.filter != "" {
 			t.filter = ""
@@ -684,6 +685,8 @@ func (t *Table) key(r rune) (action Action, err error) {
 		}
 	case t.prompt == namePrompt:
 		return t.typeName(r), nil
+	case r == '?' && t.prompt == noPrompt:
+		t.helpOpen = !t.helpOpen
 	case r == ' ' && t.prompt == noPrompt && t.Playing != "":
 		action.Toggle = true
 	case r == keyEnter || r == ' ' && t.prompt == noPrompt:
@@ -957,16 +960,17 @@ func (t *Table) Frame() Frame {
 		put(rows[tableTop], 2, "Drag tracks here from another block, or copy with y and paste with v", gray)
 	}
 	t.drawBar(rows)
-	footer, tint := t.footer()
-	if tint == faint {
-		putKeys(rows[t.Height-1], 0, fit(footer, t.Width), tint)
-	} else {
-		put(rows[t.Height-1], 0, fit(footer, t.Width), tint)
-	}
+	t.footer().draw(rows)
 	return rows
 }
 
-func (t *Table) footer() (string, color) {
+func (t *Table) footer() footer {
+	text, tint := t.message()
+	return newFooter(t.help(), t.Width, t.Height-tableTop-1, t.helpOpen, text, tint)
+}
+
+// ! message is what takes the last row from the help, if anything.
+func (t *Table) message() (string, color) {
 	tracks := func(n int) string {
 		if n == 1 {
 			return "1 track"
@@ -999,12 +1003,31 @@ func (t *Table) footer() (string, color) {
 		return fmt.Sprintf("/%s   %d found", t.filter, len(t.shown)), white
 	case len(t.marked) > 0:
 		return tracks(len(t.marked)) + " marked: drag, y copy, esc clear", white
-	case t.view == library.Archived:
-		return "Only archived tracks  ↵ play  space pause  g go to playing  e restore  E show everything", white
-	case t.view == library.Everything:
-		return "Archived tracks too  ↵ play  space pause  g go to playing  e archive or restore  E hide archived", white
-	case t.Playlist().ID == "":
-		return "↵ play  space pause  g go to playing  s star  S best  e archive  E view  b k t a d o sort  / find  ⇥ playlist  x mark  y copy  n new playlist  q", faint
 	}
-	return "↵ play  space pause  g go to playing  s star  S best  e archive  . next set  E view  ⇧↑↓ move  x mark  y copy  v paste  ⌫ remove  ^z undo  w open beside  n new", faint
+	return "", none
+}
+
+// ! help lists the library's actions, most used first. The archive views lead with what e and E do there, and the
+// ! list of every track leaves out the actions that only work in a playlist.
+func (t *Table) help() help {
+	var h help
+	archive, view := "e archive", "E view"
+	switch t.view {
+	case library.Archived:
+		h.note, archive, view = "Only archived tracks", "e restore", "E show everything"
+	case library.Everything:
+		h.note, archive, view = "Archived tracks too", "e archive or restore", "E hide archived"
+	}
+	h.actions = []string{"↵ play", "space pause", "g go to playing", "s star", "S best", archive, ". next set", view}
+	if h.note != "" {
+		h.actions = []string{"↵ play", "space pause", archive, view, "g go to playing", "s star", "S best", ". next set"}
+	}
+	if t.Playlist().ID == "" {
+		h.actions = append(h.actions, "b k t a d o sort", "/ find", "⇥ playlist", "x mark", "y copy", "n new playlist", "^z undo")
+	} else {
+		h.actions = append(h.actions, "⇧↑↓ move", "x mark", "y copy", "v paste", "⌫ remove", "^z undo", "w open beside",
+			"n new playlist", "b k t a d o sort", "/ find", "⇥ playlist")
+	}
+	h.actions = append(h.actions, "q quit")
+	return h
 }

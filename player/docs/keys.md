@@ -1,5 +1,9 @@
 # Keys
 
+## Help
+
+Each block's bottom row lists its most used keys, as many as fit, and ends with `? more`. Press `?` to show every key, over as many rows as needed. The list, wave or sets give up those rows while it is open, and other keys keep working. Press `?` again, or Escape, to close it. Messages and notices still take the bottom row, below the open help. In a search or a new playlist's name, `?` is typed.
+
 ## Player
 
 | Input | Action |

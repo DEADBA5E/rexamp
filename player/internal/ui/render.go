@@ -40,7 +40,12 @@ type cell struct {
 
 type layout struct {
 	cues, main, mainRows, phrases, overview, overviewRows, footer int
+	help                                                          [][]string
+	helpTop                                                       int
 }
+
+// ! minWave is the rows the wave keeps when the open help takes the space below it.
+const minWave = 2
 
 func (m *Model) layout() layout {
 	l := layout{cues: -1, phrases: -1, overview: -1, footer: m.Height - 1}
@@ -58,9 +63,28 @@ func (m *Model) layout() layout {
 		bottom--
 		l.phrases = bottom
 	}
+	l.helpTop = l.footer
+	// ! The open help sits above the bottom row and pushes the overview and phrases up, if the wave keeps minWave rows.
+	if full := m.openHelp(); len(full) <= bottom-top-minWave {
+		l.help, l.helpTop = full, l.footer-len(full)
+		bottom -= len(full)
+		if l.overview >= 0 {
+			l.overview -= len(full)
+		}
+		if l.phrases >= 0 {
+			l.phrases -= len(full)
+		}
+	}
 	l.main = top
 	l.mainRows = max(0, bottom-top) &^ 1
 	return l
+}
+
+func (m *Model) openHelp() [][]string {
+	if !m.HelpOpen {
+		return nil
+	}
+	return playerHelp.full(m.Width)
 }
 
 func (m *Model) Render() []string { return m.Frame().Lines() }
@@ -75,7 +99,10 @@ func (m *Model) Frame() Frame {
 	start, perColumn := m.window()
 
 	m.header(rows[0])
-	m.footer(rows[l.footer], pos, total)
+	m.footer(rows[l.footer], pos, total, l.help == nil)
+	for i, line := range l.help {
+		playerHelp.put(rows[l.helpTop+i], 0, line, i == 0)
+	}
 	if perColumn == 0 {
 		return rows
 	}
@@ -172,7 +199,12 @@ func (m *Model) Button(e Event) (key rune, ok bool) {
 	return 0, false
 }
 
-func (m *Model) footer(row []cell, pos, total float64) {
+// ! playerHelp lists the actions of the player block.
+var playerHelp = help{actions: []string{"space pause", "←/→ 5s", "⇧ 30s", "0-9 jump", "[ ] cue", "b back", "n/p track", "r shuffle", "s star", "S best",
+	"e archive", "^z undo", "scroll zoom", "q quit"}}
+
+// ! footer draws the buttons, the time and the length, with the notice, or else the closed help centered, between them.
+func (m *Model) footer(row []cell, pos, total float64, short bool) {
 	if m.Message != "" {
 		put(row, 0, m.Message, red)
 		return
@@ -199,18 +231,17 @@ func (m *Model) footer(row []cell, pos, total float64) {
 	if m.Shuffle {
 		mark = "⤨ "
 	}
-	help := "space  ←/→ 5s  ⇧ 30s  0-9  [ ] cue  b back  n/p track  r shuffle  s star  S best  e archive  ^z undo  scroll zoom  q"
+	from := x + textWidth(now) + 2
 	back := clock(m.back)
-	if room := len(row) - x - textWidth(now) - textWidth(end) - textWidth(mark) - 4; m.Notice != "" {
-		put(row, x+textWidth(now)+2, fit(m.Notice, room), white)
+	if room := len(row) - from - textWidth(end) - textWidth(mark) - 2; m.Notice != "" {
+		put(row, from, fit(m.Notice, room), white)
 	} else if m.canGoBack() && room >= len(back)+4 {
 		// ! The hint reads "↺ b 1:23": press b to go back to 1:23.
-		at := x + textWidth(now) + 2
-		put(row, at, "↺", gray)
-		put(row, at+2, "b", white)
-		put(row, at+4, back, gray)
-	} else if at := (len(row) - textWidth(help)) / 2; at > x+textWidth(now)+2 {
-		putKeys(row, at, help, faint)
+		put(row, from, "↺", gray)
+		put(row, from+2, "b", white)
+		put(row, from+4, back, gray)
+	} else if line := playerHelp.short(room); short && lineWidth(line) <= room {
+		playerHelp.put(row, max(from, (len(row)-lineWidth(line))/2), line, true)
 	}
 	put(row, len(row)-textWidth(end)-textWidth(mark), mark, white)
 	put(row, len(row)-textWidth(end), end, gray)

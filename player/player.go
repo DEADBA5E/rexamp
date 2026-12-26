@@ -104,7 +104,7 @@ func (s *session) open(ctx context.Context, path string) error {
 	}
 	s.path, s.sounding = path, false
 	s.playing.Store(path)
-	s.model = &ui.Model{Track: track, Playlist: s.queue.Name, Loading: true, Paused: s.resume.paused, Shuffle: s.shuffle.on, Width: s.model.Width, Height: s.model.Height}
+	s.model = &ui.Model{Track: track, Playlist: s.queue.Name, Loading: true, Paused: s.resume.paused, HelpOpen: s.model.HelpOpen, Shuffle: s.shuffle.on, Width: s.model.Width, Height: s.model.Height}
 	ctx, s.stop = context.WithCancel(ctx)
 	go func() {
 		d := s.decode(ctx, path, track.Wave == nil)
