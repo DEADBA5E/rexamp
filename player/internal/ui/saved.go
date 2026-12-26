@@ -46,7 +46,7 @@ func (t *Table) Saved() TableView {
 	switch {
 	case t.pinned != nil:
 		v.Top, v.Offset = t.pinned.top, t.pinned.offset
-	case t.offset < len(t.shown):
+	case t.offset >= 0 && t.offset < len(t.shown):
 		v.Top, v.Offset = t.spot(t.offset), t.offset
 	}
 	for _, r := range t.shown {
