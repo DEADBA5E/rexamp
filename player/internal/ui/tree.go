@@ -348,6 +348,10 @@ func (t *Tree) Frame() Frame {
 	case t.Notice != "":
 		footer, tint = t.Notice, white
 	}
-	put(rows[t.Height-1], 0, fit(footer, t.Width), tint)
+	if tint == faint {
+		putKeys(rows[t.Height-1], 0, fit(footer, t.Width), tint)
+	} else {
+		put(rows[t.Height-1], 0, fit(footer, t.Width), tint)
+	}
 	return rows
 }

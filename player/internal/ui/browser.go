@@ -208,6 +208,10 @@ func (b *Browser) Frame() Frame {
 	case b.filtering || b.filter != "":
 		footer, tint = "/"+b.filter, white
 	}
-	put(rows[b.Height-1], 0, footer, tint)
+	if tint == faint {
+		putKeys(rows[b.Height-1], 0, footer, tint)
+	} else {
+		put(rows[b.Height-1], 0, footer, tint)
+	}
 	return rows
 }

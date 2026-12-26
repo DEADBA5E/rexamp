@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/bits"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -209,7 +210,7 @@ func (m *Model) footer(row []cell, pos, total float64) {
 		put(row, at+2, "b", white)
 		put(row, at+4, back, gray)
 	} else if at := (len(row) - textWidth(help)) / 2; at > x+textWidth(now)+2 {
-		put(row, at, help, faint)
+		putKeys(row, at, help, faint)
 	}
 	put(row, len(row)-textWidth(end)-textWidth(mark), mark, white)
 	put(row, len(row)-textWidth(end), end, gray)
@@ -678,4 +679,29 @@ func (rows Frame) Lines() []string {
 		out[y] = b.String()
 	}
 	return out
+}
+
+// ! putKeys draws a help line of actions separated by two spaces, such as "↵ play  b k t sort  q", with each
+// ! action's keys brighter than its label. An action's first word is its key, and single characters after it are keys too.
+func putKeys(row []cell, x int, text string, label color) {
+	for i, action := range strings.Split(text, "  ") {
+		if i > 0 {
+			put(row, x, "  ", label)
+			x += 2
+		}
+		key := true
+		for j, word := range strings.Split(action, " ") {
+			if j > 0 {
+				key = key && utf8.RuneCountInString(word) == 1
+				put(row, x, " ", label)
+				x++
+			}
+			fg := label
+			if key {
+				fg = gray
+			}
+			put(row, x, word, fg)
+			x += utf8.RuneCountInString(word)
+		}
+	}
 }
