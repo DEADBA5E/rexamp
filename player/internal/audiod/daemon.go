@@ -21,6 +21,9 @@ import (
 	"rex-wave/internal/wave"
 )
 
+// ! fromPCM works out a track's wave, and is replaced only in tests.
+var fromPCM = wave.FromPCM
+
 // ! ErrRunning means another audio process holds the lock, so this one has nothing to do.
 var ErrRunning = errors.New("another audio process is running")
 
@@ -451,8 +454,10 @@ func (d *daemon) handle(c *conn, r request) {
 }
 
 // ! attach gives c the player that already plays r.Path under r.Player, if r asks for it and there is one.
-// ! It works out the wave without holding the daemon's lock, which takes a while for a long track, and gives up to
-// ! open the track anew if the player changed meanwhile.
+// ! It takes the player over at once, so that requests c sends next act on it and the player outlives Grace.
+// ! A missing wave, which takes a while for a long track, is worked out in its own goroutine, so the reply
+// ! comes from there and c's other requests go on meanwhile. If the player is closed or opens another track
+// ! by then, the reply is an error, as it is for open.
 func (d *daemon) attach(c *conn, r request) bool {
 	if !r.Attach {
 		return false
@@ -463,31 +468,41 @@ func (d *daemon) attach(c *conn, r request) bool {
 		d.mu.Unlock()
 		return false
 	}
-	w, pcm := e.wave, e.pcm
-	d.mu.Unlock()
-	if r.Wave && w == nil {
-		w = wave.FromPCM(pcm, audio.SampleRate)
-	}
-	d.mu.Lock()
-	if d.players[r.Player] != e {
-		d.mu.Unlock()
-		return false
-	}
-	if r.Wave && e.wave == nil {
-		e.wave = w
-	}
 	e.owner, e.left = c, time.Time{}
 	e.title, e.artist = r.Title, r.Artist
 	e.track.SetVolume(r.Volume)
-	st := state(e)
-	e.sent, e.sentAt = st, time.Now()
-	reply := message{Re: r.ID, State: &st, Attached: e.touched}
-	w = e.wave
+	w, pcm := e.wave, e.pcm
 	d.mu.Unlock()
-	if r.Wave {
-		reply.Wave = encodeWave(w)
+	reply := func() {
+		if r.Wave && w == nil {
+			w = fromPCM(pcm, audio.SampleRate)
+		}
+		m := message{Re: r.ID}
+		d.mu.Lock()
+		if d.players[r.Player] != e {
+			d.mu.Unlock()
+			m.Error = "the player opened another track"
+			c.send(m)
+			return
+		}
+		if r.Wave && e.wave == nil {
+			e.wave = w
+		}
+		st := state(e)
+		e.sent, e.sentAt = st, time.Now()
+		m.State, m.Attached = &st, e.touched
+		w = e.wave
+		d.mu.Unlock()
+		if r.Wave {
+			m.Wave = encodeWave(w)
+		}
+		c.send(m)
 	}
-	c.send(reply)
+	if r.Wave && w == nil {
+		go reply()
+	} else {
+		reply()
+	}
 	return true
 }
 
@@ -518,7 +533,7 @@ func (d *daemon) open(c *conn, r request) {
 		}
 		var w *wave.Wave
 		if err == nil && r.Wave {
-			w = wave.FromPCM(pcm, audio.SampleRate)
+			w = fromPCM(pcm, audio.SampleRate)
 		}
 		d.mu.Lock()
 		switch {

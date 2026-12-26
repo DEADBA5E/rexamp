@@ -12,6 +12,7 @@ import (
 
 	"rex-wave/internal/audio"
 	"rex-wave/internal/media"
+	"rex-wave/internal/wave"
 )
 
 type fakeOutput struct {
@@ -137,6 +138,48 @@ func TestRestartReattaches(t *testing.T) {
 	}
 	if fresh.Attached() || fresh.Playing() || fresh.Position() != 0 {
 		t.Errorf("another path attached = %v, playing = %v, at %.2f", fresh.Attached(), fresh.Playing(), fresh.Position())
+	}
+}
+
+func TestReattachWorksOutTheWaveAside(t *testing.T) {
+	working, release := make(chan struct{}, 1), make(chan struct{})
+	var once sync.Once
+	fromPCM = func(pcm []byte, rate int) *wave.Wave {
+		working <- struct{}{}
+		<-release
+		return wave.FromPCM(pcm, rate)
+	}
+	t.Cleanup(func() {
+		once.Do(func() { close(release) })
+		fromPCM = wave.FromPCM
+	})
+	sock := socket(t)
+	start(t, Config{Socket: sock})
+	first := NewClient(sock, nil)
+	if _, err := first.Open(t.Context(), "block", "a.flac", OpenOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	drop(first)
+	second := NewClient(sock, nil)
+	other, err := second.Open(t.Context(), "other", "b.flac", OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attached := make(chan *Player)
+	go func() {
+		p, err := second.Open(t.Context(), "block", "a.flac", OpenOptions{Attach: true, Wave: true})
+		if err != nil {
+			t.Error(err)
+		}
+		attached <- p
+	}()
+	<-working
+	if err := other.Toggle(); err != nil {
+		t.Errorf("another player's command while the wave was worked out: %v", err)
+	}
+	once.Do(func() { close(release) })
+	if p := <-attached; p != nil && p.Wave() == nil {
+		t.Error("the reattached player has no wave")
 	}
 }
 
