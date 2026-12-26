@@ -285,12 +285,12 @@ func (t tone) on(g *ground, k *ink, inHalo bool, shade float64) color {
 
 // ! paint colors the cells of rows, whose fg and bg hold band masks, from each column's palette, in the tone
 // ! waveTone gives each column. A mirrored wave's lower half is drawn again from its upper half.
-func paint(rows [][]cell, pals []palette, mirrored bool, head int, flash, glow float64) {
+func paint(rows [][]cell, pals []palette, mirrored bool, head int, flash, spread, glow float64) {
 	if len(rows) == 0 || mirrored && len(rows) < 2 {
 		return
 	}
 	width := min(len(rows[0]), len(pals))
-	tones := waveTones{head: head, flash: flash, glow: glow, reach: flashReach(width), glowReach: max(12, width/4)}
+	tones := waveTones{head: head, flash: flash, glow: glow, reach: flashReach(width, spread), glowReach: max(12, width/4)}
 	for x := range width {
 		paintColumn(rows, x, tones.at(x), &pals[x], mirrored)
 	}
@@ -348,7 +348,8 @@ func paintColumn(rows [][]cell, x int, t tone, p *palette, mirrored bool) {
 	}
 }
 
-// ! flashReach is how many columns a flash spans on each side of the playhead: an eighth of the width, and at least 6.
-func flashReach(width int) int {
-	return max(6, width/8)
+// ! flashReach is how many columns a flash spans on each side of the playhead: narrowFlash for the softest beat,
+// ! widening with spread to the whole width for the hardest.
+func flashReach(width int, spread float64) int {
+	return narrowFlash + int(math.Round(spread*float64(max(0, width-narrowFlash))))
 }

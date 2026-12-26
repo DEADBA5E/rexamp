@@ -13,6 +13,10 @@ const (
 	flashDecay = 0.15
 	// ! beatFlash is how strong a beat flashes next to a downbeat.
 	beatFlash = 0.6
+	// ! beatSpread is how far a beat's flash reaches next to a downbeat's of the same strength.
+	beatSpread = 0.6
+	// ! narrowFlash is how many columns the flash of the softest beat reaches.
+	narrowFlash = 6
 )
 
 // ! pulse is how bright the flash is, from 0 to 1, a given number of seconds after a beat. It starts at full strength
@@ -29,17 +33,39 @@ func pulse(since float64, downbeat bool) float64 {
 	return v
 }
 
-// ! flash is the strength of the flash at pos: nothing unless the track is playing and has beats.
-func (m *Model) flash(pos float64) float64 {
+// ! lastBeat is the latest beat at or before pos, if the track is playing and has one.
+func (m *Model) lastBeat(pos float64) (beat, bool) {
 	if m.Transport == nil || !m.Playing() {
-		return 0
+		return beat{}, false
 	}
 	beats := m.beats()
 	i := sort.Search(len(beats), func(i int) bool { return beats[i].Time > pos }) - 1
 	if i < 0 {
+		return beat{}, false
+	}
+	return beats[i], true
+}
+
+// ! flash is the strength of the flash at pos: nothing unless the track is playing and has beats.
+func (m *Model) flash(pos float64) float64 {
+	b, ok := m.lastBeat(pos)
+	if !ok {
 		return 0
 	}
-	return beats[i].strength * pulse(pos-beats[i].Time, beats[i].Bar == 1)
+	return b.strength * pulse(pos-b.Time, b.Bar == 1)
+}
+
+// ! spread is how far the flash at pos reaches, from 0 for narrowFlash columns to 1 for the whole width: as far as
+// ! the beat's strength, and beatSpread as far off the downbeat.
+func (m *Model) spread(pos float64) float64 {
+	b, ok := m.lastBeat(pos)
+	if !ok {
+		return 0
+	}
+	if b.Bar != 1 {
+		return b.strength * beatSpread
+	}
+	return b.strength
 }
 
 // ! beat is a beat and how hard it flashes, from 0 to 1.

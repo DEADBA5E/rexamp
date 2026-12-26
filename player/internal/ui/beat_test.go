@@ -69,8 +69,8 @@ func TestFlashBrightensAroundThePlayhead(t *testing.T) {
 	lit, _ := beatModel(10, true)
 	a, b := still.Frame(), lit.Frame()
 	l := lit.layout()
-	// ! A hundred seconds over a hundred columns puts the playhead at column 10.
-	head, reach := 10, flashReach(100)
+	// ! A hundred seconds over a hundred columns puts the playhead at column 10; the reach follows how hard the beat lands.
+	head, reach := 10, flashReach(100, lit.spread(10))
 	for g := range grounds {
 		var lift [100]float64
 		for y := l.main; y < l.main+l.mainRows; y++ {
@@ -111,6 +111,66 @@ func TestFlashKeepsEdgeCellsPlain(t *testing.T) {
 					if c.bg != none || c.reverse {
 						t.Fatalf("at %v zoom %d, row %d: edge cell %q has a background", pos, zoom, y, c.ch)
 					}
+				}
+			}
+		}
+	}
+}
+
+// lit is how many columns behind a playhead at the right a flash lifts, at a strength and spread.
+func lit(strength, spread float64) int {
+	reach := flashReach(100, spread)
+	var n int
+	for x := range 99 {
+		if toneAt(x, 99, strength, reach).lift > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+func TestFlashReachesFurtherTheHarderTheBeat(t *testing.T) {
+	if hard := lit(1, 1); hard < 90 {
+		t.Errorf("a hard downbeat lights %d of 99 columns, want nearly all", hard)
+	}
+	if soft := lit(1, 0.05); soft > 12 {
+		t.Errorf("a soft beat lights %d columns, want only a few", soft)
+	}
+	if none := lit(0, 1); none != 0 {
+		t.Errorf("no flash lights %d columns", none)
+	}
+
+	// Kicks at 10.5 and 11s hit equally hard; the grid makes the first a downbeat.
+	m, f := newModel(0)
+	f.playing = true
+	m.Track.Wave = kicks(100, 120, 10)
+	m.Track.Beats = []library.Beat{{Bar: 4, Time: 10}, {Bar: 1, Time: 10.5}, {Bar: 2, Time: 11}, {Bar: 3, Time: 11.5}}
+	down, beat := m.spread(10.5), m.spread(11)
+	if down < 0.9 || beat >= down || beat == 0 {
+		t.Errorf("downbeat reaches %.2f and beat %.2f, want the downbeat furthest", down, beat)
+	}
+}
+
+func TestUnsureBeatsDoNotFlash(t *testing.T) {
+	m, f := newModel(0)
+	f.playing = true
+	m.Track.Wave = kicks(100, 120, 10)
+	m.beats()
+	for k := range m.grid.beats {
+		m.grid.beats[k].strength = 0 // as weighBeats leaves them when it has no confidence in the beat
+	}
+	for _, pos := range []float64{10, 10.05, 10.5} {
+		f.pos, f.playing = pos, false
+		still := m.Frame()
+		f.playing = true
+		if m.flash(pos) != 0 || m.spread(pos) != 0 {
+			t.Fatalf("at %v: flash %.2f, spread %.2f, want nothing", pos, m.flash(pos), m.spread(pos))
+		}
+		frame, l := m.Frame(), m.layout()
+		for y := l.main; y < l.main+l.mainRows; y++ {
+			for x, c := range frame[y] {
+				if c != still[y][x] {
+					t.Fatalf("at %v: row %d column %d changed", pos, y, x)
 				}
 			}
 		}

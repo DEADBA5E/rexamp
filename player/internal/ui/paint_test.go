@@ -37,7 +37,7 @@ func TestColumnColorFollowsItsLoudestBand(t *testing.T) {
 func tip(m int, bands [][3]float64) lch {
 	rows := blank(1, 12)
 	rows[0][0] = cell{ch: '█', fg: color(m)}
-	paint(rows, []palette{mix(bands)}, true, -1, 0, 0)
+	paint(rows, []palette{mix(bands)}, true, -1, 0, 0, 0)
 	return rows[0][0].fg.lab().lch()
 }
 
@@ -228,7 +228,7 @@ func TestShadeRaisesContrastTowardTheMiddle(t *testing.T) {
 	for y := range rows {
 		rows[y][0] = cell{ch: '█', fg: 4 | 2}
 	}
-	paint(rows, []palette{mix(column(80, 50, 20))}, true, -1, 0, 0)
+	paint(rows, []palette{mix(column(80, 50, 20))}, true, -1, 0, 0, 0)
 	for g := range grounds {
 		last := -1.0
 		for y := range height / 2 {
@@ -251,7 +251,7 @@ func TestShadeRaisesContrastTowardTheMiddle(t *testing.T) {
 func TestPaintedCellsCarryBothSides(t *testing.T) {
 	rows := blank(1, 4)
 	rows[0][0] = cell{ch: '▄', fg: 2, bg: 2 | halo}
-	paint(rows, []palette{mix(column(80, 50, 20))}, true, -1, 0, 0)
+	paint(rows, []palette{mix(column(80, 50, 20))}, true, -1, 0, 0, 0)
 	for y, row := range rows {
 		c := row[0]
 		for _, v := range []color{c.fg, c.bg} {
@@ -357,14 +357,14 @@ func TestStillWaveMatchesPaintingWhole(t *testing.T) {
 				head := min(int((pos-start)/perColumn), m.Width-1)
 				rows := m.layout().mainRows
 				for i, glow := range []float64{0, 0.4, 1} {
-					flash := float64((frames+i)%5) / 4
+					flash, spread := float64((frames+i)%5)/4, float64((frames+2*i)%7)/6
 					got, want := blank(m.Width, rows), blank(m.Width, rows)
-					m.wave(got, start, perColumn, head, flash, glow)
+					m.wave(got, start, perColumn, head, flash, spread, glow)
 					m.mirrored(want, start, perColumn)
-					paint(want, m.mainRead.palettes(), true, head, flash, glow)
+					paint(want, m.mainRead.palettes(), true, head, flash, spread, glow)
 					for y := range want {
 						if !slices.Equal(got[y], want[y]) {
-							t.Fatalf("%dx%d zoom %d at %v, flash %v glow %v: row %d differs", m.Width, m.Height, zoom, pos, flash, glow, y)
+							t.Fatalf("%dx%d zoom %d at %v, flash %v spread %v glow %v: row %d differs", m.Width, m.Height, zoom, pos, flash, spread, glow, y)
 						}
 					}
 					frames++
