@@ -1,5 +1,9 @@
 # Keys
 
+## Help
+
+Each block's bottom row lists its most used keys, as many as fit, and ends with `? more`. Press `?` to show every key, over as many rows as needed. The list, wave or sets give up those rows while it is open, and other keys keep working. Press `?` again, or Escape, to close it. Messages and notices still take the bottom row, below the open help. In a search or a new playlist's name, `?` is typed.
+
 ## Player
 
 | Input | Action |
@@ -9,7 +13,9 @@
 | Scroll, Up / Down, + / - | Zoom |
 | 0-9 | Jump to 0-90% |
 | [ / ] | Previous / next cue |
+| b | Go back to where you were before seeking, while `↺ b 1:23` shows for 5 s after a seek. Again returns |
 | n / p | Next / previous track of the playlist it was started from, or file in the folder |
+| r | Shuffle the playlist, or with no playlist the whole library, or go back to its order from the playing track. `⤨` shows it is on |
 | Space, or click Play / Pause | Pause or play, also while a track is loading |
 | Click ◀◀ / ▶▶ | Previous / next track |
 | s | Star the playing track and go to the next one, or remove its star |
@@ -23,13 +29,17 @@
 | Key | Action |
 | --- | --- |
 | b, k, t, a, d, o | Sort by BPM, key, title, artist, time or playlist order (#); again reverses |
-| Enter, click a track | Play it from the start |
+| Enter, click a track | Play it from the start. With no player open, a second Enter opens one beside the library |
 | Space | Pause or play the player; plays the selected track if none is open |
-| Click or drag a waveform | Play from there, or seek the playing track |
+| g | Go to the playing track, if it is in the list |
+| Click a waveform | Play from there, or seek the playing track. While the button is down a white `│` and the Time column show where; release off the waveform or press Escape to cancel |
+| Click or drag the index at the right | Jump to the first track at that letter, BPM, key or minute |
 | Up / Down | Move; hold to repeat |
 | / , Escape | Search, clear |
 | Tab | Next playlist |
 | Left / Right | Page up / down |
+
+The index at the right follows the sort: letters for title and artist, and buckets of 10 BPM, Camelot keys or minutes. `#` holds titles that start with a digit or symbol, before A, and `ℵ` those in other scripts, such as Cyrillic or Japanese, after Z. A bright label has tracks, a dim one has none, and the blue one marks the track at the top of the list. When the block is too short for every label, the ones with the fewest tracks give way.
 
 ## Sets
 
@@ -94,5 +104,7 @@ Drag tracks from one library block to another to add them. Between blocks side b
 | Backspace | Remove from the playlist |
 
 When a track ends, the player goes on to the next one, in the playlist's saved order even if the block is sorted by something else. Reordering while it plays counts. It stops after the last track, and skips missing files. Tracks started from All follow their folder instead.
+
+Press `r` in the player to shuffle: the next track is then a random one from the same playlist, or from the whole library when no playlist is playing, as the view shows it. Every track plays once before any plays again, and tracks added in the meantime join the ones left. `p` goes back through the tracks played. Shuffle stays on for the block until you turn it off.
 
 Changes are saved to the `.cdb` library straight away. `.m3u` files are not changed.

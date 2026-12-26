@@ -59,6 +59,7 @@ type session struct {
 	playing  atomic.Value
 	resume   resume
 	queue    library.Queue
+	shuffle  shuffle
 	sounding bool
 }
 
@@ -103,7 +104,7 @@ func (s *session) open(ctx context.Context, path string) error {
 	}
 	s.path, s.sounding = path, false
 	s.playing.Store(path)
-	s.model = &ui.Model{Track: track, Playlist: s.queue.Name, Loading: true, Paused: s.resume.paused, Width: s.model.Width, Height: s.model.Height}
+	s.model = &ui.Model{Track: track, Playlist: s.queue.Name, Loading: true, Paused: s.resume.paused, HelpOpen: s.model.HelpOpen, Shuffle: s.shuffle.on, Width: s.model.Width, Height: s.model.Height}
 	ctx, s.stop = context.WithCancel(ctx)
 	go func() {
 		d := s.decode(ctx, path, track.Wave == nil)
@@ -154,6 +155,9 @@ func (s *session) handle(ctx context.Context, e ui.Event) (quit bool, err error)
 			return false, s.step(ctx, 1)
 		case 'p':
 			return false, s.step(ctx, -1)
+		case 'r':
+			s.toggleShuffle()
+			return false, nil
 		case 'e':
 			return false, s.archive(ctx)
 		case 's':
@@ -169,6 +173,9 @@ func (s *session) handle(ctx context.Context, e ui.Event) (quit bool, err error)
 
 // ! step follows the playlist the track was started from, or else its folder.
 func (s *session) step(ctx context.Context, direction int) error {
+	if s.shuffle.on {
+		return s.stepShuffled(ctx, direction)
+	}
 	if s.queue.Playlist == "" {
 		return s.stepFolder(ctx, direction)
 	}
@@ -293,10 +300,11 @@ func openOutput(volume float64) func() (*audio.Output, error) {
 
 func newSession(dbPath string, output func() (*audio.Output, error)) *session {
 	s := &session{
-		dbPath: dbPath,
-		output: output,
-		ready:  make(chan decoded),
-		model:  &ui.Model{Track: &library.Track{Title: "Choose a file to play"}},
+		dbPath:  dbPath,
+		output:  output,
+		ready:   make(chan decoded),
+		shuffle: newShuffle(),
+		model:   &ui.Model{Track: &library.Track{Title: "Choose a file to play"}},
 	}
 	s.playing.Store("")
 	return s
@@ -336,9 +344,13 @@ type command struct {
 	From   resume
 	Seek   *float64
 	Toggle bool
-	Skip   bool
-	Show   string
-	Play   bool
+	// ! Playing asks for a state, playing or paused, rather than a change, so two callers cannot undo each other.
+	Playing *bool
+	Skip    bool
+	Show    string
+	Play    bool
+	// ! Shuffle is nil when the command leaves shuffle as it is.
+	Shuffle *bool
 }
 
 func (s *session) clearMessage() {
@@ -349,9 +361,13 @@ func (s *session) clearMessage() {
 }
 
 func (s *session) apply(ctx context.Context, c command) error {
+	if c.Shuffle != nil {
+		s.setShuffle(*c.Shuffle)
+	}
 	switch {
 	case c.Open != "":
 		s.resume, s.queue = c.From, c.Queue
+		s.shuffle.reset(c.Open)
 		return s.open(ctx, c.Open)
 	case c.Skip:
 		return s.skip(ctx)
@@ -362,9 +378,14 @@ func (s *session) apply(ctx context.Context, c command) error {
 			s.resume.paused = !s.resume.paused
 			s.model.Paused = s.resume.paused
 		}
+	case s.player == nil && c.Playing != nil:
+		if s.model.Loading {
+			s.resume.paused = !*c.Playing
+			s.model.Paused = s.resume.paused
+		}
 	case c.Seek != nil:
-		return s.player.Seek(min(*c.Seek, s.player.Duration()))
-	case c.Toggle:
+		return s.model.Seek(min(*c.Seek, s.player.Duration()))
+	case c.Toggle, c.Playing != nil && *c.Playing != s.player.Playing():
 		return s.player.Toggle()
 	}
 	return nil
