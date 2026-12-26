@@ -390,7 +390,7 @@ func (s *session) run(ctx context.Context, f front, requests <-chan string, inte
 	}
 }
 
-func play(ctx context.Context, path, dbPath string, volume float64) error {
+func play(ctx context.Context, path, dbPath string, volume float64, paused bool) error {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return fmt.Errorf("resolving path: %w", err)
@@ -398,6 +398,7 @@ func play(ctx context.Context, path, dbPath string, volume float64) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s := newSession(dbPath, openOutput(volume))
+	s.resume.paused = paused
 	if err := s.open(ctx, path); err != nil {
 		return err
 	}
