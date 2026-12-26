@@ -191,8 +191,10 @@ func (m *Model) footer(row []cell, pos, total float64) {
 	}
 	put(row, x, now, white)
 	end := clock(total)
-	help := "space  ←/→ 5s  ⇧ 30s  0-9  [ ] cue  n/p track  s star  e archive  scroll zoom  q"
-	if at := (len(row) - len([]rune(help))) / 2; at > x+len(now)+2 {
+	help := "space  ←/→ 5s  ⇧ 30s  0-9  [ ] cue  n/p track  s star  S best  e archive  ^z undo  scroll zoom  q"
+	if room := len(row) - x - len(now) - len(end) - 4; m.Notice != "" {
+		put(row, x+len(now)+2, fit(m.Notice, room), white)
+	} else if at := (len(row) - len([]rune(help))) / 2; at > x+len(now)+2 {
 		put(row, at, help, faint)
 	}
 	put(row, len(row)-len(end), end, gray)

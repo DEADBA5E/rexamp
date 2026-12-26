@@ -20,6 +20,7 @@ type Model struct {
 	Track     *library.Track
 	Transport Transport
 	Message   string
+	Notice    string
 	Playlist  string
 	// ! Loading and Paused describe a track that has no Transport yet.
 	Loading, Paused bool

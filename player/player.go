@@ -158,6 +158,10 @@ func (s *session) handle(ctx context.Context, e ui.Event) (quit bool, err error)
 			return false, s.archive(ctx)
 		case 's':
 			return false, s.star(ctx)
+		case 'S':
+			return false, s.best(ctx)
+		case ui.KeyUndo:
+			return false, s.undo(ctx)
 		}
 	}
 	return s.model.Handle(e)
@@ -221,18 +225,19 @@ func (s *session) located(ctx context.Context) (db string, track library.Entry, 
 }
 
 func (s *session) star(ctx context.Context) error {
-	if s.path == "" {
-		return nil
-	}
-	db, track, err := s.located(ctx)
-	if err != nil {
-		return err
-	}
-	return library.SetStarred(ctx, db, []library.Entry{track}, !track.Starred)
+	return s.decide(ctx, func(e library.Entry) bool { return e.Starred }, library.SetStarred)
 }
 
-// ! archive also moves on to the next track, unless it restores the track.
+func (s *session) best(ctx context.Context) error {
+	return s.decide(ctx, func(e library.Entry) bool { return e.Best }, library.SetBest)
+}
+
 func (s *session) archive(ctx context.Context) error {
+	return s.decide(ctx, func(e library.Entry) bool { return e.Archived }, library.SetArchived)
+}
+
+// ! decide also moves on to the next track, unless it takes the decision back.
+func (s *session) decide(ctx context.Context, has func(library.Entry) bool, set func(context.Context, string, []library.Entry, bool) error) error {
 	if s.path == "" {
 		return nil
 	}
@@ -240,10 +245,23 @@ func (s *session) archive(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := library.SetArchived(ctx, db, []library.Entry{track}, !track.Archived); err != nil || track.Archived {
+	if err := set(ctx, db, []library.Entry{track}, !has(track)); err != nil || has(track) {
 		return err
 	}
 	return s.skip(ctx)
+}
+
+func (s *session) undo(ctx context.Context) error {
+	db := s.library()
+	if db == "" {
+		return errNotListed
+	}
+	undone, err := library.Undo(ctx, db)
+	if err != nil {
+		return err
+	}
+	s.model.Notice = undone.String()
+	return nil
 }
 
 // ! skip goes to the next track without starting playback that was paused.
@@ -324,6 +342,7 @@ type command struct {
 }
 
 func (s *session) clearMessage() {
+	s.model.Notice = ""
 	if s.player != nil {
 		s.model.Message = ""
 	}
