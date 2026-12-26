@@ -2,7 +2,8 @@
 local binary = rex.fs.realpath(rex.fs.script_dir() .. "/wave.lua"):match("^(.*)/rex/[^/]*$") .. "/wave"
 local blocks, waiting, styles = {}, {}, {}
 local helper, starting, partial = nil, false, ""
--- ! restarts counts the helper's exits since it last ran for a minute or took a key, so one that keeps failing waits for a key.
+-- ! restarts counts the helper's exits within a few seconds of starting, so one that keeps failing waits for a key,
+-- ! while one that ran a while and was stopped, as for a rebuild, always comes back.
 local restarts = 0
 local revive
 
@@ -137,11 +138,12 @@ local function run()
     return
   end
   helper, partial = process, ""
-  rex.after(60, function() if helper == process then restarts = 0 end end)
+  local started = os.time()
   for _, line in ipairs(waiting) do process:write(line) end
   waiting = {}
   local result = process:wait()
   helper = nil
+  if os.time() - started >= 5 then restarts = 0 end
   -- ! The audio plays on in `wave audio` for a few seconds, for the next helper to take over.
   if restarts < 3 then
     restarts = restarts + 1
