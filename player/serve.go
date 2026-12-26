@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"io"
 	"log/slog"
@@ -72,13 +73,25 @@ func restored[T any](text string) (view T, ok bool) {
 }
 
 type blockMessage struct {
-	Split  string             `json:"split,omitempty"`
-	Player string             `json:"player,omitempty"`
-	Block  string             `json:"block"`
-	Closed bool               `json:"closed,omitempty"`
-	Height int                `json:"height,omitempty"`
-	Rows   map[string][][]any `json:"rows,omitempty"`
-	Status *status            `json:"status,omitempty"`
+	Split  string               `json:"split,omitempty"`
+	Player string               `json:"player,omitempty"`
+	Block  string               `json:"block"`
+	Closed bool                 `json:"closed,omitempty"`
+	Height int                  `json:"height,omitempty"`
+	Rows   map[string][]wireRun `json:"rows,omitempty"`
+	Status *status              `json:"status,omitempty"`
+}
+
+// ! wireRun is a run as the plugin reads it: an array of its text, foreground, background and reverse.
+type wireRun ui.Run
+
+func (r wireRun) MarshalJSONTo(e *jsontext.Encoder) error {
+	for _, t := range [...]jsontext.Token{jsontext.BeginArray, jsontext.String(r.Text), jsontext.String(r.Foreground), jsontext.String(r.Background), jsontext.Bool(r.Reverse), jsontext.EndArray} {
+		if err := e.WriteToken(t); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type block struct {
@@ -92,6 +105,7 @@ type block struct {
 	sizes    chan size
 	commands chan command
 	shown    [][]ui.Run
+	drawn    ui.Frame // ! the frame whose rows shown holds the runs of
 	status   status
 	at       atomic.Value
 	paused   atomic.Bool
@@ -162,21 +176,26 @@ func (b *block) Show(s *session) error {
 func (b *block) paint(frame ui.Frame, now status) error {
 	out := blockMessage{Block: b.id}
 	if len(frame) != len(b.shown) {
-		b.shown = make([][]ui.Run, len(frame))
+		b.shown, b.drawn = make([][]ui.Run, len(frame)), nil
 		out.Height = len(frame)
 	}
+	last := b.drawn
+	b.drawn = frame
 	for y := range frame {
+		if frame.Same(y, last) {
+			continue
+		}
 		runs := frame.Runs(y)
 		if slices.Equal(runs, b.shown[y]) {
 			continue
 		}
 		b.shown[y] = runs
 		if out.Rows == nil {
-			out.Rows = map[string][][]any{}
+			out.Rows = map[string][]wireRun{}
 		}
-		row := make([][]any, len(runs))
+		row := make([]wireRun, len(runs))
 		for i, r := range runs {
-			row[i] = []any{r.Text, r.Foreground, r.Background, r.Reverse}
+			row[i] = wireRun(r)
 		}
 		out.Rows[strconv.Itoa(y+1)] = row
 	}

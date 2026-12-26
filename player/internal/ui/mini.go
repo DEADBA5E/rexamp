@@ -6,10 +6,26 @@ import (
 	"rex-wave/internal/wave"
 )
 
-var miniColors = [3][3]float64{{0, 0x70, 0xff}, {0xff, 0x95, 0}, {0xff, 0xff, 0xff}}
+// ! miniColors are the bands' colors in the mini wave, in sRGB, on a dark background and on a light one, low band
+// ! first. On a light one they are the bands' colors as the main wave draws them there.
+var miniColors = [2][3][3]float64{
+	onDark: {{0, 0x70, 0xff}, {0xff, 0x95, 0}, {0xff, 0xff, 0xff}},
+	onLight: func() (out [3][3]float64) {
+		for b, c := range bandColors {
+			s := c.swatch()
+			v := forLight(hued{s, c.h}, s.l).rgb()
+			out[b] = [3]float64{float64(v >> 16 & 0xff), float64(v >> 8 & 0xff), float64(v & 0xff)}
+		}
+		return out
+	}(),
+}
 
-// ! One row has no space for overlapping bands, so each bar takes its colour from the bands that are
-// ! loud for this track. A negative head draws the track as not started.
+// ! miniPlayed is how far toward the background the played part of the mini wave fades: it keeps 1/miniPlayed of its
+// ! distance from it, in each sRGB channel.
+const miniPlayed = 2.5
+
+// ! One row has no space for overlapping bands, so each bar takes its color from the bands that are
+// ! loud for this track, on both backgrounds. A negative head draws the track as not started.
 func drawMini(row []cell, w *wave.Wave, duration float64, head int) {
 	perColumn := duration / float64(len(row))
 	columns := make([][3]float64, len(row))
@@ -30,7 +46,7 @@ func drawMini(row []cell, w *wave.Wave, duration float64, head int) {
 		if level == 0 {
 			continue
 		}
-		var mix [3]float64
+		var mix [2][3]float64
 		var total float64
 		for b, v := range bands {
 			if v == 0 {
@@ -38,18 +54,27 @@ func drawMini(row []cell, w *wave.Wave, duration float64, head int) {
 			}
 			weight := math.Pow(v/top[b], 4)
 			total += weight
-			for i, c := range miniColors[b] {
-				mix[i] += weight * c
+			for g := range mix {
+				for i, c := range miniColors[g][b] {
+					mix[g][i] += weight * c
+				}
 			}
 		}
-		if x < head {
-			total *= 2.5
+		var tints [2]color
+		for g, ground := range mix {
+			for _, v := range ground {
+				v /= total
+				if x < head {
+					if g == onLight {
+						v = 0xff - (0xff-v)/miniPlayed
+					} else {
+						v /= miniPlayed
+					}
+				}
+				tints[g] = tints[g]<<8 | color(math.Round(v))
+			}
 		}
-		tint := none
-		for _, v := range mix {
-			tint = tint<<8 | color(math.Round(v/total))
-		}
-		row[x] = cell{ch: '▁' + rune(min(7, int(level/loudest*8))), fg: tint}
+		row[x] = cell{ch: '▁' + rune(min(7, int(level/loudest*8))), fg: themed(tints[onDark], max(1, tints[onLight]))} // a black light side would read as none
 	}
 }
 
