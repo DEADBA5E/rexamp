@@ -22,7 +22,7 @@ func TestTrackChangeForgetsTheBackPoint(t *testing.T) {
 	if err := os.WriteFile(next, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s := newSession("", nil)
+	s := newSession("", newInProcess(1), "")
 	f := &fakeTransport{pos: 20}
 	s.model.Transport = f
 	if _, err := s.handle(t.Context(), ui.Event{Kind: ui.Right, Shift: true}); err != nil {

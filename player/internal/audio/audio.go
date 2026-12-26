@@ -88,6 +88,8 @@ func (o *Output) Player(pcm []byte) *Player {
 
 func (p *Player) Pause() { p.player.Pause() }
 
+func (p *Player) SetVolume(volume float64) { p.player.SetVolume(volume) }
+
 func (p *Player) Position() float64 {
 	return float64(max(0, p.src.pos.Load()-int64(p.player.BufferedSize()))) / byteRate
 }

@@ -23,6 +23,7 @@ Each block's bottom row lists its most used keys, as many as fit, and ends with 
 | e | Archive the playing track and go to the next one, or restore it if it is archived |
 | Ctrl+Z | Undo the last change to the library |
 | q | Quit |
+| Media keys, headphone buttons, Now Playing (macOS) | Play, pause, next and previous track of the player used last; the Now Playing slider seeks |
 
 ## Library
 

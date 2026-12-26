@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -12,7 +11,6 @@ import (
 
 	cdb "github.com/DEADBA5E/CDB"
 
-	"rex-wave/internal/audio"
 	"rex-wave/internal/library"
 	"rex-wave/internal/ui"
 )
@@ -150,7 +148,7 @@ func newShuffleLibrary(t *testing.T) (db string, tracks map[string]string) {
 
 func newShuffleSession(t *testing.T) *session {
 	t.Helper()
-	s := newSession("", func() (*audio.Output, error) { return nil, errors.New("no sound in tests") })
+	s := newSession("", newInProcess(1), "")
 	s.shuffle.rand = rand.New(rand.NewPCG(3, 4))
 	return s
 }
@@ -281,6 +279,39 @@ func TestShuffleKeptInStatus(t *testing.T) {
 	openIn(t, again, tracks["b"], queue)
 	if !again.shuffle.on {
 		t.Error("opening a track without shuffle in the message turned it off")
+	}
+}
+
+// ! endedTrack is a track the backend reports as having played to its end.
+type endedTrack struct{ fakeTransport }
+
+func (*endedTrack) Pause()      {}
+func (*endedTrack) Ended() bool { return true }
+func (*endedTrack) Err() error  { return nil }
+
+func TestShuffleGoesOnWhenATrackEnds(t *testing.T) {
+	db, tracks := newShuffleLibrary(t)
+	s := newShuffleSession(t)
+	openIn(t, s, tracks["a"], library.Queue{Library: db, Playlist: "p", Name: "Set", Number: 1})
+	press(t, s, 'r')
+	played, order := map[string]bool{s.path: true}, []string{s.path}
+	for range len(tracks) - 1 {
+		s.player, s.sounding = &endedTrack{}, true
+		if err := s.tick(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if played[s.path] {
+			t.Fatalf("played %q twice in a round", s.path)
+		}
+		played[s.path] = true
+		order = append(order, s.path)
+	}
+	if !s.shuffle.on || !s.model.Shuffle || len(played) != len(tracks) {
+		t.Errorf("on = %v, played %v", s.shuffle.on, played)
+	}
+	press(t, s, 'p')
+	if want := order[len(order)-2]; s.path != want {
+		t.Errorf("p went to %q, want %q", s.path, want)
 	}
 }
 
