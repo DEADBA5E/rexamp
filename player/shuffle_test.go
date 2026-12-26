@@ -283,3 +283,36 @@ func TestShuffleKeptInStatus(t *testing.T) {
 		t.Error("opening a track without shuffle in the message turned it off")
 	}
 }
+
+func TestShuffleWithoutPlaylistCoversTheLibrary(t *testing.T) {
+	db, tracks := newShuffleLibrary(t)
+	conn, err := cdb.Open(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(t.Context(), `
+		INSERT INTO tracks (uuid, title) VALUES ('tf', 'F');
+		INSERT INTO catalog_tracks (uuid, catalog_uuid, track_uuid, provider, file_path) VALUES ('f', 'c', 'tf', 'file', 'Other/f.flac');`); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	other := filepath.Join(filepath.Dir(db), "Other", "f.flac")
+	if err := os.MkdirAll(filepath.Dir(other), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := newShuffleSession(t)
+	s.dbPath = db
+	openIn(t, s, tracks["a"], library.Queue{})
+	press(t, s, 'r')
+	seen := map[string]bool{}
+	for range 10 {
+		press(t, s, 'n')
+		seen[s.path] = true
+	}
+	if !seen[other] || len(seen) != 6 {
+		t.Errorf("a shuffle with no playlist played %v, want every track of the library including another folder", seen)
+	}
+}

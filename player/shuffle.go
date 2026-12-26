@@ -4,6 +4,7 @@ import (
 	"context"
 	"math/rand/v2"
 	"path/filepath"
+	"slices"
 
 	"rex-wave/internal/library"
 	"rex-wave/internal/ui"
@@ -112,8 +113,9 @@ func (s *session) stepShuffled(ctx context.Context, direction int) error {
 	return s.open(ctx, next)
 }
 
-// ! shuffled lists the tracks a shuffle picks from: the playlist the track was started from, or else its folder,
-// ! without missing files and tracks the view doesn't show. numbers has the place of each in the playlist.
+// ! shuffled lists the tracks a shuffle picks from: the playlist the track was started from, or else every track
+// ! of its library, or with no library its folder; without missing files and tracks the view doesn't show.
+// ! numbers has the place of each in the playlist.
 func (s *session) shuffled(ctx context.Context) (tracks []string, numbers map[string]int, err error) {
 	if s.queue.Playlist != "" {
 		paths, shown, err := s.queue.Listed(ctx)
@@ -128,11 +130,19 @@ func (s *session) shuffled(ctx context.Context) (tracks []string, numbers map[st
 		}
 		return tracks, numbers, nil
 	}
-	var located map[string]library.Entry
 	if db := s.library(); db != "" {
-		if located, err = library.Located(ctx, db); err != nil {
+		located, err := library.Located(ctx, db)
+		if err != nil {
 			return nil, nil, err
 		}
+		for path, e := range located {
+			if s.queue.View.Shows(e.Archived) && library.Playable(path) {
+				tracks = append(tracks, path)
+			}
+		}
+		// ! Map order is random; sorting keeps a seeded shuffle repeatable.
+		slices.Sort(tracks)
+		return tracks, nil, nil
 	}
 	dir := filepath.Dir(s.path)
 	entries, err := ui.ReadFolder(dir)
@@ -140,7 +150,7 @@ func (s *session) shuffled(ctx context.Context) (tracks []string, numbers map[st
 		return nil, nil, err
 	}
 	for _, e := range entries {
-		if path := filepath.Join(dir, e.Name); !e.Dir && s.queue.View.Shows(located[path].Archived) {
+		if path := filepath.Join(dir, e.Name); !e.Dir {
 			tracks = append(tracks, path)
 		}
 	}

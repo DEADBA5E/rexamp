@@ -11,7 +11,7 @@
 | [ / ] | Previous / next cue |
 | b | Go back to where you were before seeking, while `↺ b 1:23` shows for 5 s after a seek. Again returns |
 | n / p | Next / previous track of the playlist it was started from, or file in the folder |
-| r | Shuffle that playlist or folder, or go back to its order from the playing track. `⤨` shows it is on |
+| r | Shuffle the playlist, or with no playlist the whole library, or go back to its order from the playing track. `⤨` shows it is on |
 | Space, or click Play / Pause | Pause or play, also while a track is loading |
 | Click ◀◀ / ▶▶ | Previous / next track |
 | s | Star the playing track and go to the next one, or remove its star |
@@ -101,6 +101,6 @@ Drag tracks from one library block to another to add them. Between blocks side b
 
 When a track ends, the player goes on to the next one, in the playlist's saved order even if the block is sorted by something else. Reordering while it plays counts. It stops after the last track, and skips missing files. Tracks started from All follow their folder instead.
 
-Press `r` in the player to shuffle: the next track is then a random one from the same playlist or folder. Every track plays once before any plays again, and tracks added in the meantime join the ones left. `p` goes back through the tracks played. Shuffle stays on for the block until you turn it off.
+Press `r` in the player to shuffle: the next track is then a random one from the same playlist, or from the whole library when no playlist is playing, as the view shows it. Every track plays once before any plays again, and tracks added in the meantime join the ones left. `p` goes back through the tracks played. Shuffle stays on for the block until you turn it off.
 
 Changes are saved to the `.cdb` library straight away. `.m3u` files are not changed.
