@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"golang.org/x/text/collate"
+
 	"rex-wave/internal/library"
 )
 
@@ -75,7 +77,9 @@ type Action struct {
 
 type tableRow struct {
 	library.Entry
-	number int
+	number                  int
+	titleKey, artistKey     string
+	titleLabel, artistLabel string
 }
 
 type prompt int
@@ -102,9 +106,12 @@ type Table struct {
 	marked                   map[int]bool
 	cursor, offset           int
 	scrubbing                string
+	indexing                 bool
 	pressed, over            int
 	dragging                 bool
 	playingPath, playingID   string
+	collator                 *collate.Collator
+	buffer                   collate.Buffer
 }
 
 func (t *Table) Load(lists []library.Playlist) {
@@ -394,7 +401,10 @@ func (t *Table) refresh() {
 			}
 			text := fold(fmt.Sprintf("%s %s %s %.2f", e.Title, e.Artist, e.Key, e.BPM))
 			if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(text, w) }) {
-				t.shown = append(t.shown, tableRow{e, i + 1})
+				row := tableRow{Entry: e, number: i + 1}
+				row.titleKey, row.titleLabel = t.sortKey(e.Title)
+				row.artistKey, row.artistLabel = t.sortKey(e.Artist)
+				t.shown = append(t.shown, row)
 			}
 		}
 	}
@@ -424,16 +434,16 @@ func (t *Table) compare(a, b tableRow) int {
 	case ByKey:
 		c = compareKeys(a.Key, b.Key)
 	case ByTitle:
-		c = cmp.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title))
+		c = cmp.Compare(a.titleKey, b.titleKey)
 	case ByArtist:
-		c = cmp.Compare(strings.ToLower(a.Artist), strings.ToLower(b.Artist))
+		c = cmp.Compare(a.artistKey, b.artistKey)
 	case ByTime:
 		c = cmp.Compare(a.Duration, b.Duration)
 	}
 	if t.descending {
 		c = -c
 	}
-	return cmp.Or(c, cmp.Compare(a.BPM, b.BPM), compareKeys(a.Key, b.Key), cmp.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)))
+	return cmp.Or(c, cmp.Compare(a.BPM, b.BPM), compareKeys(a.Key, b.Key), cmp.Compare(a.titleKey, b.titleKey))
 }
 
 // ! Camelot keys: 2A sorts before 10A.
@@ -448,10 +458,12 @@ type tableColumn struct {
 	right    bool
 }
 
+// ! columns leave the right edge to the index bar, with a blank column before it.
 func (t *Table) columns() []tableColumn {
+	width := t.Width - t.barWidth() - 1
 	overview := max(10, min(t.Width/5, 32))
 	const fixed = 2 + 5 + 1 + 1 + 7 + 2 + 5 + 1 + 2 + 2 + 6
-	flexible := max(0, t.Width-fixed-overview)
+	flexible := max(0, width-fixed-overview)
 	title := flexible * 55 / 100
 	x := 9 + overview
 	return []tableColumn{
@@ -461,7 +473,7 @@ func (t *Table) columns() []tableColumn {
 		{"Key", ByKey, x + 9, 5, false},
 		{"Title", ByTitle, x + 15, title, false},
 		{"Artist", ByArtist, x + 17 + title, flexible - title, false},
-		{"Time", ByTime, t.Width - 6, 6, true},
+		{"Time", ByTime, width - 6, 6, true},
 	}
 }
 
@@ -512,6 +524,10 @@ func (t *Table) handle(e Event) (action Action, err error) {
 	case Press:
 		action.Pick = t.press(e)
 	case Drag:
+		if t.indexing {
+			t.jumpBar(e.Y)
+			return action, nil
+		}
 		if t.scrubbing != "" {
 			action.Pick = t.scrub(e.X)
 		}
@@ -524,7 +540,9 @@ func (t *Table) handle(e Event) (action Action, err error) {
 	return action, nil
 }
 
-func (t *Table) letGo() { t.scrubbing, t.pressed, t.over, t.dragging = "", 0, 0, false }
+func (t *Table) letGo() {
+	t.scrubbing, t.pressed, t.over, t.dragging, t.indexing = "", 0, 0, false, false
+}
 
 func (t *Table) press(e Event) Pick {
 	t.letGo()
@@ -535,6 +553,9 @@ func (t *Table) press(e Event) Pick {
 				t.pick(tab.list)
 			}
 		}
+	case t.onBar(e.X, e.Y):
+		t.indexing = true
+		t.jumpBar(e.Y)
 	case e.Y == 1:
 		for _, c := range t.columns() {
 			if c.sort != 0 && e.X >= c.x && e.X < c.x+c.width {
@@ -872,7 +893,8 @@ func (t *Table) Frame() Frame {
 		case t.offset+y == t.cursor && t.over == 0, t.marked[e.number]:
 			tint = selection
 		}
-		for x := range row {
+		// ! The edge columns keep no background, which Rex would spill into the pane's padding.
+		for x := 1; x < t.Width-t.barWidth(); x++ {
 			row[x].bg = tint
 		}
 	}
@@ -885,6 +907,7 @@ func (t *Table) Frame() Frame {
 	} else if len(t.shown) == 0 && t.filter == "" && t.Playlist().ID != "" {
 		put(rows[tableTop], 2, "Drag tracks here from another block, or copy with y and paste with v", gray)
 	}
+	t.drawBar(rows)
 	footer, tint := t.footer()
 	put(rows[t.Height-1], 0, fit(footer, t.Width), tint)
 	return rows
