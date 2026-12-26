@@ -40,6 +40,8 @@ type hostMessage struct {
 	Queue    library.Queue `json:"queue"`
 	Seek     *float64      `json:"seek"`
 	Toggle   bool          `json:"toggle"`
+	Playing  *bool         `json:"playing"`
+	Shuffle  *bool         `json:"shuffle"`
 }
 
 type status struct {
@@ -49,11 +51,13 @@ type status struct {
 	Position float64       `json:"position"`
 	Playing  bool          `json:"playing"`
 	Queue    library.Queue `json:"queue"`
+	Shuffle  bool          `json:"shuffle"`
 	Folded   string        `json:"folded"`
 }
 
 type blockMessage struct {
 	Split  string             `json:"split,omitempty"`
+	Player string             `json:"player,omitempty"`
 	Block  string             `json:"block"`
 	Closed bool               `json:"closed,omitempty"`
 	Height int                `json:"height,omitempty"`
@@ -110,8 +114,8 @@ func (b *block) receive(m hostMessage) {
 	if len(m.Size) == 2 {
 		deliver(b.done, b.sizes, size{m.Size[0], m.Size[1]})
 	}
-	if m.Open != "" || m.Seek != nil || m.Toggle {
-		deliver(b.done, b.commands, command{Open: m.Open, Queue: m.Queue, From: resume{at: m.At, paused: m.Paused}, Seek: m.Seek, Toggle: m.Toggle})
+	if m.Open != "" || m.Seek != nil || m.Toggle || m.Playing != nil || m.Shuffle != nil {
+		deliver(b.done, b.commands, command{Open: m.Open, Queue: m.Queue, From: resume{at: m.At, paused: m.Paused}, Seek: m.Seek, Toggle: m.Toggle, Playing: m.Playing, Shuffle: m.Shuffle})
 	}
 	if kind, ok := mouseKinds[m.Mouse]; ok {
 		deliver(b.done, b.events, ui.Event{Kind: kind, Shift: m.Shift, X: m.X, Y: m.Y})
@@ -124,7 +128,7 @@ func (b *block) receive(m hostMessage) {
 }
 
 func (b *block) Show(s *session) error {
-	now := status{Path: s.path, Title: s.model.Track.Title, Queue: s.queue, Playing: s.model.Playing()}
+	now := status{Path: s.path, Title: s.model.Track.Title, Queue: s.queue, Shuffle: s.shuffle.on, Playing: s.model.Playing()}
 	if s.player != nil {
 		now.Position = math.Floor(s.player.Position())
 	} else {
@@ -182,6 +186,7 @@ type host struct {
 	count     int
 	carried   *carried
 	clipboard []library.Entry
+	expected  command
 }
 
 func (h *host) receive(ctx context.Context, m hostMessage) {
@@ -195,6 +200,7 @@ func (h *host) receive(ctx context.Context, m hostMessage) {
 		return
 	}
 	if b == nil {
+		m = h.expected.fill(m)
 		b = h.start(ctx, m)
 	}
 	if m.Key != "" || m.Mouse == "press" {
@@ -248,6 +254,24 @@ func (h *host) start(ctx context.Context, m hostMessage) *block {
 		}
 	})
 	return b
+}
+
+// ! expect keeps what a library asked a new player block to play, for the block to pick up when it starts.
+func (h *host) expect(c command) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.expected = c
+}
+
+// ! fill gives a new player block that opens the expected track the queue and start the library picked it with,
+// ! which block options can't carry.
+func (c *command) fill(m hostMessage) hostMessage {
+	if m.Library != nil || m.Open == "" || m.Open != c.Open || m.Queue != (library.Queue{}) {
+		return m
+	}
+	m.Queue, m.At = c.Queue, c.From.at
+	*c = command{}
+	return m
 }
 
 func (h *host) play(ctx context.Context, b *block) error {

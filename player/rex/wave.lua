@@ -55,6 +55,19 @@ local function open_beside(block, playlist)
   if problem then rex.log("warn", "wave: opening a playlist: " .. tostring(problem)) end
 end
 
+local function open_player(block, path)
+  local wide = (block.cache.width or 0) >= 130
+  local _, problem = rex.call("session.new_split", {
+    session_id = session_of(block),
+    anchor_id = block.id,
+    direction = wide and "horizontal" or "vertical",
+    side = "before",
+    focus = false,
+    layout = { block = { flavor = "noah.wave.player", options = { path = path } } },
+  })
+  if problem then rex.log("warn", "wave: opening a player: " .. tostring(problem)) end
+end
+
 local function receive(line)
   local message = rex.json.decode(line)
   local block = blocks[message.block]
@@ -66,6 +79,7 @@ local function receive(line)
   end
   -- ! Rex refuses API calls while it reads a process, so this waits for a callback of the block.
   if message.split then block:after(0.01, function() open_beside(block, message.split) end) end
+  if message.player then block:after(0.01, function() open_player(block, message.player) end) end
   if message.height then block.cache.rows = {} end
   for y, runs in pairs(message.rows or {}) do
     local spans = {}
@@ -79,7 +93,7 @@ local function receive(line)
         block.state.library, block.state.playlist, block.state.folded = status.path, status.playlist, status.folded
       else
         block.state.path, block.state.position, block.state.playing = status.path, status.position, status.playing
-        block.state.queue = status.queue
+        block.state.queue, block.state.shuffle = status.queue, status.shuffle
       end
     end
     block.state.title = status.title
@@ -145,7 +159,7 @@ local function revive()
       send(block, block.cache.library and { library = block.state.library or "", playlist = block.state.playlist, tree = block.cache.tree, folded = block.state.folded } or {})
       if block.cache.width then send(block, { size = { block.cache.width, block.cache.height } }) end
       if block.state.path then
-        send(block, { open = block.state.path, queue = block.state.queue, at = block.state.position or 0, paused = not block.state.playing })
+        send(block, { open = block.state.path, queue = block.state.queue, at = block.state.position or 0, paused = not block.state.playing, shuffle = block.state.shuffle })
       end
     end
   end
@@ -182,7 +196,7 @@ local player = rex.block_type({
     blocks[self.id] = self
     self.cache.rows = {}
     if self.state.path then
-      send(self, { open = self.state.path, queue = self.state.queue, at = self.state.position or 0, paused = true })
+      send(self, { open = self.state.path, queue = self.state.queue, at = self.state.position or 0, paused = true, shuffle = self.state.shuffle })
     elseif self.options.path then
       send(self, { open = self.options.path })
     else
@@ -204,7 +218,7 @@ for _, key in ipairs({ "left", "right" }) do
   bind(player, key, { key = key })
   bind(player, "shift+" .. key, { key = key, shift = true })
 end
-for _, key in ipairs({ "up", "down", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "+", "=", "-", "[", "]", "n", "p", "s", "e", "q" }) do bind(player, key, { key = key }) end
+for _, key in ipairs({ "up", "down", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "+", "=", "-", "[", "]", "b", "n", "p", "r", "s", "e", "q" }) do bind(player, key, { key = key }) end
 bind(player, "space", { key = " " })
 bind(player, "shift+s", { key = "S" })
 bind(player, "ctrl+z", { key = "\26" })
@@ -306,8 +320,22 @@ player.methods.toggle = {
     return {}
   end,
 }
+player.methods.play = {
+  description = "Plays, and does nothing if it is already playing.",
+  run = function(self)
+    send(self, { playing = true })
+    return {}
+  end,
+}
+player.methods.pause = {
+  description = "Pauses, and does nothing if it is already paused.",
+  run = function(self)
+    send(self, { playing = false })
+    return {}
+  end,
+}
 player.methods.status = {
-  description = "Returns the file, position and whether it is playing.",
+  description = "Returns the file, position, and whether it is playing and shuffling.",
   run = function(self)
     return {
       path = self.state.path or "",
@@ -315,6 +343,7 @@ player.methods.status = {
       position = self.state.position or 0,
       playing = self.state.playing or false,
       playlist = self.state.queue and self.state.queue.name or "",
+      shuffle = self.state.shuffle or false,
     }
   end,
 }
