@@ -87,10 +87,15 @@ var evenBlends = func() (out [masks]hued) {
 
 // ! ground is a background the wave is drawn over. A color sits on it by its contrast, how far its lightness lies
 // ! from the background's in the direction dir: receding lowers contrast, so a color fades into the background, darker
-// ! on a dark one and paler on a light one.
+// ! on a dark one and paler on a light one, and a flash raises it toward peak, so it lifts away.
 type ground struct {
 	// ! bg is the background's lightness, and dir is 1 where the wave is lighter than it and -1 where it is darker.
 	bg, dir float64
+	// ! peak is the contrast a flash lifts toward and never past. Where flashDepth is above 0, a flash instead deepens
+	// ! a color toward flashDepth darker than where its hue is most vivid, or than itself if darker, and no darker
+	// ! than flashDeepest. A color made darker past its hue's cusp turns muddy, orange most of all, so the warmer a
+	// ! hue the less a flash deepens it, down to only making it more vivid.
+	peak, flashDepth, flashDeepest float64
 	// ! haloChroma is how much of its relative chroma the halo keeps against the body.
 	haloChroma float64
 	// ! warmHold is how much less than other hues the warmest ones recede, up to 1 for not at all. Orange made darker
@@ -99,14 +104,18 @@ type ground struct {
 	warmHold float64
 }
 
-// ! onDark and onLight index grounds, and the palettes painted for each.
-const onDark, onLight = 0, 1
+const (
+	// ! onDark and onLight index grounds, and the palettes painted for each.
+	onDark, onLight = 0, 1
+	// ! flashCeiling is the lightness a flash on a dark background lifts toward and never past, short of white.
+	flashCeiling = 0.95
+)
 
 // ! grounds are the backgrounds the wave is drawn for: about the lightness of a dark terminal's background, and of a
 // ! light one's.
 var grounds = [2]ground{
-	onDark:  {bg: 0.18, dir: 1, haloChroma: 0.6, warmHold: 0.6},
-	onLight: {bg: 0.98, dir: -1, haloChroma: 0.85, warmHold: 0.3},
+	onDark:  {bg: 0.18, dir: 1, peak: flashCeiling - 0.18, haloChroma: 0.6, warmHold: 0.6},
+	onLight: {bg: 0.98, dir: -1, flashDepth: 0.12, flashDeepest: 0.45, haloChroma: 0.85, warmHold: 0.3},
 }
 
 const (
@@ -116,6 +125,16 @@ const (
 	haloKeep = 0.6
 	// ! shadeDepth is how much more contrast the middle of the wave has than its tips, as a fraction of contrast.
 	shadeDepth = 0.16
+	// ! flashLift is how much of the way to an ink's peak a full flash lifts the played column beside the playhead,
+	// ! and flashVivid how much relative chroma it adds on either side.
+	flashLift  = 0.6
+	flashVivid = 0.3
+	// ! glowTone and glowVivid are flashLift and flashVivid for the slow glow of music with no clear beat.
+	glowTone  = 0.45
+	glowVivid = 0.15
+	// ! aheadLift is flashLift for the part not yet played. That part is lit near the peak already, so it lifts more
+	// ! of the little way left to show as plainly.
+	aheadLift = 0.9
 )
 
 const (
@@ -139,16 +158,20 @@ func warmth(h float64) float64 {
 	return max(0, c) * max(0, c)
 }
 
-// ! ink is a mask's color on one ground, ready to tone: its swatch, its contrast against the ground, and the warmth
-// ! of its hue.
+// ! ink is a mask's color on one ground, ready to tone: its swatch, its contrast against the ground, the contrast a
+// ! flash lifts it toward, and the warmth of its hue.
 type ink struct {
 	swatch
-	contrast, warm float64
+	contrast, peak, warm float64
 }
 
 // ! inked returns s as an ink on ground g, with hue h in degrees.
 func (g *ground) inked(s swatch, h float64) ink {
-	return ink{swatch: s, contrast: g.dir * (s.l - g.bg), warm: warmth(h)}
+	k := ink{swatch: s, contrast: g.dir * (s.l - g.bg), peak: g.peak, warm: warmth(h)}
+	if g.flashDepth > 0 {
+		k.peak = g.dir * (max(g.flashDeepest, min(s.l, s.hue.cusp())-g.flashDepth*(1-k.warm)) - g.bg)
+	}
+	return k
 }
 
 // ! forLight returns the swatch drawn on a light background for c, a color drawn on a dark one in a column whose
@@ -206,20 +229,39 @@ func (r *reading) palettes() []palette {
 	return r.mixed
 }
 
-// ! tone is how a column is lit: keep scales its contrast.
-type tone struct{ keep float64 }
+// ! tone is how a column is lit: keep scales its contrast, and a flash lifts contrast lift of the way toward an
+// ! ink's peak and adds vivid to relative chroma.
+type tone struct{ keep, lift, vivid float64 }
 
-// ! toneAt returns the tone of column x. The part before head is played and recedes.
-func toneAt(x, head int) tone {
+// ! toneAt returns the tone of column x. The part before head is played and recedes. A flash lifts the columns on
+// ! both sides of the playhead alike, most beside it and fading over reach columns.
+func toneAt(x, head int, flash float64, reach int) tone {
 	t := tone{keep: 1}
-	if x < head {
+	var near, lift float64
+	switch {
+	case x < head:
 		t.keep = playedKeep
+		near, lift = float64(reach-(head-1-x))/float64(reach), flashLift
+	case x > head:
+		near, lift = float64(reach-(x-head-1))/float64(reach), aheadLift
+	}
+	if flash > 0 && head >= 0 && near > 0 {
+		f := toneStep(flash * near)
+		t.lift = lift * f
+		t.vivid = flashVivid * f
 	}
 	return t
 }
 
+// ! toneSteps is how many strengths a flash or glow takes on a column. Rounding to them lets frames and columns
+// ! repeat colors, so Rex merges more cells into each run and keeps fewer styles, and a step is too small to see.
+const toneSteps = 16
+
+// ! toneStep rounds a flash's or glow's strength on a column to the nearest of toneSteps.
+func toneStep(f float64) float64 { return math.Round(f*toneSteps) / toneSteps }
+
 // ! color returns the color of a band mask from palette p in tone t, on both grounds, with its contrast scaled by
-// ! shade. A mask in the halo recedes further than the same mask in the body.
+// ! shade. A mask in the halo recedes further than the same mask in the body, before a flash lifts both.
 func (t tone) color(p *palette, mask color, shade float64) color {
 	if mask == none {
 		return none
@@ -238,9 +280,10 @@ func (t tone) on(g *ground, k *ink, inHalo bool, shade float64) color {
 		fade = (1 - g.haloChroma) * k.rel * (1 - k.warm)
 	}
 	hold := g.warmHold * k.warm
-	vivid := hold*(1-keep)*(1-k.rel) - fade
+	vivid := t.vivid - fade + hold*(1-keep)*(1-k.rel)
 	keep += (1 - keep) * hold
 	d := k.contrast * keep * shade
+	d += t.lift * max(0, k.peak-d)
 	c := k.shift(g.bg+g.dir*d-k.l, vivid).rgb()
 	if c == none {
 		return 0x010101 // a black that does not read as no color
@@ -249,17 +292,41 @@ func (t tone) on(g *ground, k *ink, inHalo bool, shade float64) color {
 }
 
 // ! paint colors the cells of rows, whose fg and bg hold band masks, from each column's palette, in the tone
-// ! toneAt gives each column. A mirrored wave's lower half is drawn again from its upper half.
-func paint(rows [][]cell, pals []palette, mirrored bool, head int) {
+// ! waveTone gives each column. A mirrored wave's lower half is drawn again from its upper half.
+func paint(rows [][]cell, pals []palette, mirrored bool, head int, flash, spread, glow float64) {
 	if len(rows) == 0 || mirrored && len(rows) < 2 {
 		return
 	}
-	for x := range min(len(rows[0]), len(pals)) {
-		paintColumn(rows, x, toneAt(x, head), &pals[x], mirrored)
+	width := min(len(rows[0]), len(pals))
+	tones := waveTones{head: head, flash: flash, glow: glow, reach: flashReach(width, spread), glowReach: max(12, width/4)}
+	for x := range width {
+		paintColumn(rows, x, tones.at(x), &pals[x], mirrored)
 	}
 }
 
-// ! The tones a column takes: played before the playhead, and ahead from it on.
+// ! waveTones gives each column of the main view its tone around the playhead at head: reach is how many columns
+// ! the flash spans on each side, and glowReach the glow.
+type waveTones struct {
+	head             int
+	flash, glow      float64
+	reach, glowReach int
+}
+
+// ! at returns the tone of column x: toneAt's, lifted further by the glow.
+func (w *waveTones) at(x int) tone {
+	t := toneAt(x, w.head, w.flash, w.reach)
+	if w.glow > 0 && w.head >= 0 && x != w.head && x > w.head-w.glowReach && x < w.head+w.glowReach {
+		// ! The glow is a cosine bell around the playhead, lifting both sides the same way the flash does: it raises
+		// ! contrast against each background, so it fades toward either one at the bell's edges.
+		near := (1 + math.Cos(math.Pi*float64(x-w.head)/float64(w.glowReach))) / 2
+		g := toneStep(w.glow * near)
+		t.lift = min(1, t.lift+glowTone*g)
+		t.vivid += glowVivid * g
+	}
+	return t
+}
+
+// ! The tones of a column with no flash or glow on it: played before the playhead, and ahead from it on.
 var (
 	playedTone = tone{keep: playedKeep}
 	aheadTone  = tone{keep: 1}
@@ -288,4 +355,10 @@ func paintColumn(rows [][]cell, x int, t tone, p *palette, mirrored bool) {
 			rows[len(rows)-1-y][x] = upsideDown(rows[y][x])
 		}
 	}
+}
+
+// ! flashReach is how many columns a flash spans on each side of the playhead: narrowFlash for the softest beat,
+// ! widening with spread to the whole width for the hardest.
+func flashReach(width int, spread float64) int {
+	return narrowFlash + int(math.Round(spread*float64(max(0, width-narrowFlash))))
 }

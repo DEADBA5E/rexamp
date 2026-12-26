@@ -135,7 +135,7 @@ func TestHaloRecedesInTheSameHue(t *testing.T) {
 	for g := range grounds {
 		for m := 1; m < masks; m++ {
 			for _, x := range []int{1, 5} { // played, then ahead
-				tn := toneAt(x, 3)
+				tn := toneAt(x, 3, 0, 6)
 				body, ring := painted(&p, m, tn, g), painted(&p, m|halo, tn, g)
 				if b, r := contrast(body.l, g), contrast(ring.l, g); r > 0.9*b || r < -0.01 {
 					t.Errorf("ground %d mask %d column %d: halo contrast %v against body %v", g, m, x, r, b)
@@ -147,7 +147,7 @@ func TestHaloRecedesInTheSameHue(t *testing.T) {
 					t.Errorf("ground %d mask %d column %d: halo relative chroma %v against body %v", g, m, x, ring.swatch().rel, body.swatch().rel)
 				}
 			}
-			ahead, played := painted(&p, m|halo, toneAt(5, 3), g), painted(&p, m|halo, toneAt(1, 3), g)
+			ahead, played := painted(&p, m|halo, toneAt(5, 3, 0, 6), g), painted(&p, m|halo, toneAt(1, 3, 0, 6), g)
 			if a, b := contrast(ahead.l, g), contrast(played.l, g); b > 0.85*a {
 				t.Errorf("ground %d mask %d: played halo contrast %v against %v ahead", g, m, b, a)
 			}
@@ -166,6 +166,97 @@ func TestEdgeCellsStayPlainAcrossTheBody(t *testing.T) {
 					t.Fatalf("zoom %d row %d: edge cell %q has a background", zoom, y, c.ch)
 				}
 			}
+		}
+	}
+}
+
+// On each ground the flash and the glow raise the halo's contrast, toward the ink's peak and never past it, so on a
+// light background they deepen it without taking it toward black.
+func TestHaloLiftsWithTheFlashAndGlow(t *testing.T) {
+	p := mix(column(90, 60, 40))
+	for g := range grounds {
+		for m := 1; m < masks; m++ {
+			peak := p[g][m].peak
+			for _, x := range []int{1, 5} { // played, then ahead
+				still, lit := toneAt(x, 3, 0, 6), toneAt(x, 3, 1, 6)
+				glowing := still
+				glowing.lift, glowing.vivid = glowTone, glowVivid
+				a := contrast(painted(&p, m|halo, still, g).l, g)
+				for name, tn := range map[string]tone{"flashed": lit, "glowing": glowing} {
+					if b := contrast(painted(&p, m|halo, tn, g).l, g); b <= a+0.02 || b > max(a, peak)+0.01 {
+						t.Errorf("ground %d mask %d column %d: %s halo contrast %v against %v, peak %v", g, m, x, name, b, a, peak)
+					}
+				}
+			}
+		}
+	}
+}
+
+// haloCells returns where the main wave of m holds the halo, shaped but not painted.
+func haloCells(m *Model) map[[2]int]bool {
+	l := m.layout()
+	rows := blank(m.Width, l.mainRows)
+	start, perColumn := m.window()
+	m.mirrored(rows, start, perColumn)
+	out := map[[2]int]bool{}
+	for y, row := range rows {
+		for x, c := range row {
+			if c.fg&halo != 0 || c.bg&halo != 0 {
+				out[[2]int{l.main + y, x}] = true
+			}
+		}
+	}
+	return out
+}
+
+// spikySwells is swelling with a short spike in the low band at random moments, a few a second and on no beat, so
+// the peaks stand above the body.
+func spikySwells() *wave.Wave {
+	w := swelling(100, 8)
+	seed := uint32(3)
+	for i := range w.Bands {
+		if seed = seed*1664525 + 1013904223; seed>>24 < 5 {
+			w.Bands[i][0] += 60
+		}
+	}
+	return wave.New(w.Bands, wave.DetailRate)
+}
+
+// The fitted cells are remembered by their samples, before any color, so a frame that fits none still lights them.
+func TestRememberedHaloCellsLiftWithTheFlashAndGlow(t *testing.T) {
+	for _, name := range []string{"flash", "glow"} {
+		m, f := beatModel(10.18, true)
+		if name == "glow" {
+			m.Track.Wave = spikySwells()
+			m.Track.Beats = nil
+			m.Transport.(*fakeTransport).pos = 44
+			f.playing = false
+		}
+		halos := haloCells(m)
+		if len(halos) == 0 {
+			t.Fatalf("%s: the wave holds no halo", name)
+		}
+		before := m.Frame()
+		if name == "flash" {
+			m.Latency = lateBy(180)
+			if m.flash(m.heard(m.position())) != 1 {
+				t.Fatalf("flash: %v, want a downbeat", m.flash(m.heard(m.position())))
+			}
+		} else {
+			f.playing = true
+			if m.glow(m.heard(m.position())) < 0.5 {
+				t.Fatalf("glow: %v, want a crest", m.glow(m.heard(m.position())))
+			}
+		}
+		after := m.Frame()
+		lifted := 0
+		for at := range halos {
+			if before[at[0]][at[1]].fg != after[at[0]][at[1]].fg {
+				lifted++
+			}
+		}
+		if lifted == 0 {
+			t.Errorf("%s: none of %d halo cells changed color", name, len(halos))
 		}
 	}
 }

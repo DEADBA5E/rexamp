@@ -33,6 +33,11 @@
 // ! when the UI asks, and sends them once with the open reply, about 450 bytes a second of audio.
 // ! Decoding a second time in the UI would double the ffmpeg work and briefly the memory, about
 // ! 10 MB a minute, for the same result.
+// !
+// ! The beats: for a track with no beat grid of its own, the UI asks for the beats found in the
+// ! audio, for the same reason. The audio process analyzes the samples once per track, in the
+// ! background, and answers every ask for that track from the result, so a restarted UI gets them
+// ! straight away.
 package audiod
 
 import (
@@ -43,7 +48,7 @@ import (
 )
 
 // ! Version is the protocol version, which a client and an audio process must share.
-const Version = 2
+const Version = 3
 
 const (
 	// ! Grace is how long a player outlives its client, for a restarted UI to attach to it.
@@ -84,18 +89,28 @@ type waveData struct {
 	Rate  float64 `json:"rate"`
 }
 
+// ! beatsData is a rhythm.Grid, one entry per beat in each list.
+type beatsData struct {
+	Times      []float64 `json:"times"`
+	Bars       []int     `json:"bars"`
+	Strength   []float64 `json:"strength"`
+	Confidence float64   `json:"confidence"`
+}
+
 // ! message is a reply when Re is set, and otherwise pushed by the audio process: a player's
 // ! State, or a Remote command for the player.
 type message struct {
-	Re       int64     `json:"re,omitempty"`
-	Error    string    `json:"error,omitempty"`
-	Version  int       `json:"version,omitempty"`
-	PID      int       `json:"pid,omitempty"`
-	Player   string    `json:"player,omitempty"`
-	State    *State    `json:"state,omitempty"`
-	Wave     *waveData `json:"wave,omitempty"`
-	Attached bool      `json:"attached,omitempty"`
-	Remote   string    `json:"remote,omitempty"` // ! "next" or "previous"
+	Re      int64     `json:"re,omitempty"`
+	Error   string    `json:"error,omitempty"`
+	Version int       `json:"version,omitempty"`
+	PID     int       `json:"pid,omitempty"`
+	Player  string    `json:"player,omitempty"`
+	State   *State    `json:"state,omitempty"`
+	Wave    *waveData `json:"wave,omitempty"`
+	// ! Beats answers a beats request, and is nil when the track has no steady beat.
+	Beats    *beatsData `json:"beats,omitempty"`
+	Attached bool       `json:"attached,omitempty"`
+	Remote   string     `json:"remote,omitempty"` // ! "next" or "previous"
 }
 
 // ! Dir is the private directory that holds the socket, its lock and the audio process's log.

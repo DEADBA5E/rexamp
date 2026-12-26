@@ -38,6 +38,7 @@ func main() {
 		err = openTab(ctx, flag.Arg(1), *withPlayer)
 	case "serve":
 		stop()
+		watchLatency(context.Background())
 		var audio backend = newInProcess(*volume)
 		if !*inprocess {
 			audio, err = newShared(*volume)
@@ -49,6 +50,7 @@ func main() {
 		// ! The media keys reach the audio process through the main thread's run loop.
 		err = media.Main(func() error { return audiod.Run(ctx) })
 	default:
+		watchLatency(ctx)
 		err = play(ctx, mode, *dbPath, *volume, *paused)
 	}
 	if err != nil {

@@ -1,10 +1,15 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"rex-wave/internal/audiod"
+	"rex-wave/internal/library"
+	"rex-wave/internal/rhythm"
 	"rex-wave/internal/ui"
 )
 
@@ -37,5 +42,39 @@ func TestTrackChangeForgetsTheBackPoint(t *testing.T) {
 	}
 	if f.pos != 50 {
 		t.Errorf("b after a track change moved to %v", f.pos)
+	}
+}
+
+// ! heardBackend opens every track as one whose audio has the given beats.
+type heardBackend struct{ grid *rhythm.Grid }
+
+func (b heardBackend) Open(ctx context.Context, id, path string, o audiod.OpenOptions) decoded {
+	return decoded{path: path, player: &endedTrack{}, beats: func(context.Context) (*rhythm.Grid, error) { return b.grid, nil }}
+}
+func (heardBackend) Close(string)              {}
+func (heardBackend) Detach(string)             {}
+func (heardBackend) Activate(string)           {}
+func (heardBackend) Steps() <-chan audiod.Step { return nil }
+
+func TestBeatsHeardInTheAudioReachTheModel(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.flac")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	grid := &rhythm.Grid{Beats: []library.Beat{{Bar: 1, Time: 0.5}}, Strength: []float64{1}, Confidence: 1}
+	s := newSession("", heardBackend{grid}, "")
+	if err := s.open(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.start(<-s.ready); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case h := <-s.heard:
+		if h.path != path || h.grid != grid {
+			t.Errorf("heard %+v", h)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no beats arrived for a track without a beat grid")
 	}
 }

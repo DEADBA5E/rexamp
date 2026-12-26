@@ -12,6 +12,7 @@ import (
 
 	"rex-wave/internal/audio"
 	"rex-wave/internal/audiod"
+	"rex-wave/internal/rhythm"
 	"rex-wave/internal/ui"
 	"rex-wave/internal/wave"
 )
@@ -72,6 +73,7 @@ func (l *inProcess) Open(ctx context.Context, id, path string, o audiod.OpenOpti
 	}
 	p := out.Player(pcm)
 	d.player = p
+	d.beats = func(context.Context) (*rhythm.Grid, error) { return rhythm.FromPCM(pcm, audio.SampleRate), nil }
 	l.mu.Lock()
 	// ! Checked under the lock, a canceled open can't take the place of the one that replaced it.
 	if ctx.Err() != nil {
@@ -139,7 +141,7 @@ func (s *shared) Open(ctx context.Context, id, path string, o audiod.OpenOptions
 	if err != nil {
 		return decoded{path: path, err: err}
 	}
-	return decoded{path: path, player: p, wave: p.Wave(), attached: p.Attached()}
+	return decoded{path: path, player: p, wave: p.Wave(), attached: p.Attached(), beats: p.Beats}
 }
 
 func (s *shared) Close(id string) {

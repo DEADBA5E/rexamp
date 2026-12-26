@@ -4,7 +4,9 @@ import (
 	"math"
 	"time"
 
+	"rex-wave/internal/latency"
 	"rex-wave/internal/library"
+	"rex-wave/internal/rhythm"
 )
 
 type Transport interface {
@@ -23,7 +25,12 @@ type Model struct {
 	Message   string
 	Notice    string
 	Playlist  string
-	Shuffle   bool
+	// ! Latency delays the beat flash, spread and glow behind the playhead.
+	Latency *latency.Offset
+	Shuffle bool
+	// ! Rhythm is the beats found in the track's audio, for a track with no beat grid of its own. Until it arrives
+	// ! the beats are estimated from the wave.
+	Rhythm *rhythm.Grid
 	// ! Loading and Paused describe a track that has no Transport yet.
 	Loading, Paused bool
 	// ! HelpOpen shows every action below the wave. It outlives the track, so the player carries it to the next.
@@ -38,6 +45,7 @@ type Model struct {
 	overviewRead  reading
 	still         still
 	fits          fits
+	grid          beatGrid
 	// ! back is where playback was before the seeks of the last backWindow, which b returns to until backUntil.
 	back      float64
 	backUntil time.Time
@@ -220,3 +228,6 @@ func (m *Model) key(r rune) (quit bool, err error) {
 	}
 	return false, nil
 }
+
+// ! heard is the moment of the track that is reaching the ears at pos, which the beat flash and glow follow.
+func (m *Model) heard(pos float64) float64 { return pos - m.Latency.Seconds() }

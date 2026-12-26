@@ -18,6 +18,9 @@ const (
 	SampleRate = 44100
 	frameBytes = 4
 	byteRate   = SampleRate * frameBytes
+	// ! Queued is the output's device buffer. A sample waits there after Position counts it as played, since
+	// ! Position takes off only what the player itself still buffers.
+	Queued = 40 * time.Millisecond
 )
 
 func Decode(ctx context.Context, path string) ([]byte, error) {
@@ -69,7 +72,7 @@ type Output struct {
 
 func NewOutput(volume float64) (*Output, error) {
 	ctx, ready, err := oto.NewContext(&oto.NewContextOptions{
-		SampleRate: SampleRate, ChannelCount: 2, Format: oto.FormatSignedInt16LE, BufferSize: 40 * time.Millisecond,
+		SampleRate: SampleRate, ChannelCount: 2, Format: oto.FormatSignedInt16LE, BufferSize: Queued,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("opening audio output: %w", err)
