@@ -15,7 +15,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"rex-wave/internal/audio"
 	"rex-wave/internal/control"
 	"rex-wave/internal/library"
 	"rex-wave/internal/ui"
@@ -23,6 +22,7 @@ import (
 
 type hostMessage struct {
 	Block    string        `json:"block"`
+	Start    bool          `json:"start"`
 	Close    bool          `json:"close"`
 	Library  *string       `json:"library"`
 	Tree     bool          `json:"tree"`
@@ -40,6 +40,8 @@ type hostMessage struct {
 	Queue    library.Queue `json:"queue"`
 	Seek     *float64      `json:"seek"`
 	Toggle   bool          `json:"toggle"`
+	Playing  *bool         `json:"playing"`
+	Shuffle  *bool         `json:"shuffle"`
 }
 
 type status struct {
@@ -49,11 +51,13 @@ type status struct {
 	Position float64       `json:"position"`
 	Playing  bool          `json:"playing"`
 	Queue    library.Queue `json:"queue"`
+	Shuffle  bool          `json:"shuffle"`
 	Folded   string        `json:"folded"`
 }
 
 type blockMessage struct {
 	Split  string             `json:"split,omitempty"`
+	Player string             `json:"player,omitempty"`
 	Block  string             `json:"block"`
 	Closed bool               `json:"closed,omitempty"`
 	Height int                `json:"height,omitempty"`
@@ -110,8 +114,8 @@ func (b *block) receive(m hostMessage) {
 	if len(m.Size) == 2 {
 		deliver(b.done, b.sizes, size{m.Size[0], m.Size[1]})
 	}
-	if m.Open != "" || m.Seek != nil || m.Toggle {
-		deliver(b.done, b.commands, command{Open: m.Open, Queue: m.Queue, From: resume{at: m.At, paused: m.Paused}, Seek: m.Seek, Toggle: m.Toggle})
+	if m.Open != "" || m.Seek != nil || m.Toggle || m.Playing != nil || m.Shuffle != nil {
+		deliver(b.done, b.commands, command{Open: m.Open, Queue: m.Queue, From: resume{at: m.At, paused: m.Paused}, Seek: m.Seek, Toggle: m.Toggle, Playing: m.Playing, Shuffle: m.Shuffle})
 	}
 	if kind, ok := mouseKinds[m.Mouse]; ok {
 		deliver(b.done, b.events, ui.Event{Kind: kind, Shift: m.Shift, X: m.X, Y: m.Y})
@@ -124,7 +128,7 @@ func (b *block) receive(m hostMessage) {
 }
 
 func (b *block) Show(s *session) error {
-	now := status{Path: s.path, Title: s.model.Track.Title, Queue: s.queue, Playing: s.model.Playing()}
+	now := status{Path: s.path, Title: s.model.Track.Title, Queue: s.queue, Shuffle: s.shuffle.on, Playing: s.model.Playing()}
 	if s.player != nil {
 		now.Position = math.Floor(s.player.Position())
 	} else {
@@ -172,9 +176,11 @@ func (b *block) paint(frame ui.Frame, now status) error {
 
 type host struct {
 	dbPath string
-	output func() (*audio.Output, error)
+	audio  backend
 	send   func(blockMessage) error
 	wait   sync.WaitGroup
+	// ! announcing is held while telling the backend the active player.
+	announcing sync.Mutex
 
 	mu        sync.Mutex
 	blocks    map[string]*block
@@ -182,6 +188,7 @@ type host struct {
 	count     int
 	carried   *carried
 	clipboard []library.Entry
+	expected  command
 }
 
 func (h *host) receive(ctx context.Context, m hostMessage) {
@@ -194,17 +201,28 @@ func (h *host) receive(ctx context.Context, m hostMessage) {
 		h.mu.Unlock()
 		return
 	}
+	if b == nil && !m.Start {
+		h.mu.Unlock()
+		slog.Debug("ignoring message for a block that was never started", "block", m.Block)
+		return
+	}
 	if b == nil {
+		m = h.expected.fill(m)
 		b = h.start(ctx, m)
 	}
 	if m.Key != "" || m.Mouse == "press" {
 		h.count++
 		b.used = h.count
 	}
+	activated := false
 	if b.session != nil && (h.active == nil || m.Open != "" || m.Key != "" || m.Mouse != "") {
+		activated = h.active != b
 		h.active = b
 	}
 	h.mu.Unlock()
+	if activated {
+		h.announce()
+	}
 	deliver(b.done, b.inbox, m)
 }
 
@@ -218,8 +236,8 @@ func (h *host) start(ctx context.Context, m hostMessage) *block {
 	}
 	run := func() error { return h.browse(ctx, b, *m.Library, m.Playlist) }
 	if m.Library == nil {
-		b.session = newSession(h.dbPath, h.output)
-		run = func() error { return h.play(ctx, b) }
+		b.session = newSession(h.dbPath, h.audio, id)
+		run = func() error { return h.play(ctx, server, b) }
 	}
 	if m.Tree {
 		run = func() error { return h.browseTree(ctx, b, *m.Library, m.Folded) }
@@ -231,7 +249,8 @@ func (h *host) start(ctx context.Context, m hostMessage) *block {
 		stop()
 		h.mu.Lock()
 		delete(h.blocks, id)
-		if h.active == b {
+		replaced := h.active == b
+		if replaced {
 			h.active = nil
 			for _, other := range h.blocks {
 				if other.session != nil {
@@ -240,6 +259,10 @@ func (h *host) start(ctx context.Context, m hostMessage) *block {
 			}
 		}
 		h.mu.Unlock()
+		// ! A helper that stops leaves the audio process its active player, for the next helper.
+		if replaced && server.Err() == nil {
+			h.announce()
+		}
 		if err == nil && server.Err() == nil {
 			err = h.send(blockMessage{Block: id, Closed: true})
 		}
@@ -250,12 +273,66 @@ func (h *host) start(ctx context.Context, m hostMessage) *block {
 	return b
 }
 
-func (h *host) play(ctx context.Context, b *block) error {
+// ! expect keeps what a library asked a new player block to play, for the block to pick up when it starts.
+func (h *host) expect(c command) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.expected = c
+}
+
+// ! fill gives a new player block that opens the expected track the queue and start the library picked it with,
+// ! which block options can't carry.
+func (c *command) fill(m hostMessage) hostMessage {
+	if m.Library != nil || m.Open == "" || m.Open != c.Open || m.Queue != (library.Queue{}) {
+		return m
+	}
+	m.Queue, m.At = c.Queue, c.From.at
+	*c = command{}
+	return m
+}
+
+// ! play stops the audio when its block closes, and leaves it playing when the helper does, for the next helper.
+func (h *host) play(ctx, server context.Context, b *block) error {
 	err := b.session.run(ctx, b, nil, time.Second/20)
-	if b.session.player != nil {
-		b.session.player.Pause()
+	if server.Err() != nil {
+		h.audio.Detach(b.id)
+	} else {
+		h.audio.Close(b.id)
 	}
 	return err
+}
+
+// ! remote takes next and previous from the media controls to the player they name, or else the
+// ! active one, which steps through its queue as the n and p keys do.
+func (h *host) remote(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case s := <-h.audio.Steps():
+			h.mu.Lock()
+			b := h.blocks[s.Player]
+			if b == nil || b.session == nil {
+				b = h.active
+			}
+			h.mu.Unlock()
+			if b != nil {
+				deliver(b.done, b.commands, command{Step: s.Direction})
+			}
+		}
+	}
+}
+
+// ! announce tells the backend which player is active. Calls take turns and each sends the
+// ! player active as it runs, so the last one sends the latest.
+func (h *host) announce() {
+	h.announcing.Lock()
+	defer h.announcing.Unlock()
+	id := ""
+	if b := h.player(); b != nil {
+		id = b.id
+	}
+	h.audio.Activate(id)
 }
 
 func (h *host) player() *block {
@@ -285,7 +362,7 @@ func (h *host) fromBrowser(path string) string {
 	return path
 }
 
-func serve(ctx context.Context, in io.Reader, out io.Writer, dbPath string, volume float64) error {
+func serve(ctx context.Context, in io.Reader, out io.Writer, dbPath string, audio backend) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	encoder := json.NewEncoder(out)
@@ -293,7 +370,7 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, dbPath string, volu
 	var writing sync.Mutex
 	h := &host{
 		dbPath: dbPath,
-		output: openOutput(volume),
+		audio:  audio,
 		blocks: map[string]*block{},
 		send: func(m blockMessage) error {
 			writing.Lock()
@@ -304,6 +381,7 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, dbPath string, volu
 			return nil
 		},
 	}
+	h.wait.Go(func() { h.remote(ctx) })
 	socket, err := control.SocketPath()
 	if err == nil {
 		err = control.Listen(ctx, socket, h.fromBrowser)

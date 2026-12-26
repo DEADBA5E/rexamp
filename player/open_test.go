@@ -17,13 +17,13 @@ func TestWindowFor(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := windowFor(dir); err == nil {
+	if _, err := windowFor(dir, false); err == nil {
 		t.Error("a folder should not open")
 	}
-	if _, err := windowFor(filepath.Join(dir, "missing.flac")); err == nil {
+	if _, err := windowFor(filepath.Join(dir, "missing.flac"), false); err == nil {
 		t.Error("a missing file should not open")
 	}
-	win, err := windowFor(track)
+	win, err := windowFor(track, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestWindowFor(t *testing.T) {
 	if !strings.Contains(string(b), `"noah.wave.player"`) || !strings.Contains(string(b), `"noah.wave.library"`) || !strings.Contains(string(b), `"noah.wave.tree"`) {
 		t.Errorf("track layout lacks blocks: %s", b)
 	}
-	win, err = windowFor(cdb)
+	win, err = windowFor(cdb, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,13 +45,41 @@ func TestWindowFor(t *testing.T) {
 	if strings.Contains(string(b), `"noah.wave.player"`) || !strings.Contains(string(b), `"noah.wave.library"`) || !strings.Contains(string(b), `"noah.wave.tree"`) {
 		t.Errorf("library layout is wrong: %s", b)
 	}
+	// with a player, a library opens in the shape of a track's window, with nothing playing
+	win, err = windowFor(cdb, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if win["window_label"] != "music" {
+		t.Errorf("label = %q", win["window_label"])
+	}
+	layout := win["layout"].(node)
+	if layout.Split == nil || layout.Split.Before.Block == nil || layout.Split.After.Split == nil {
+		t.Fatalf("library with a player has the wrong shape: %+v", layout)
+	}
+	if p := layout.Split.Before.Block; p.Flavor != "noah.wave.player" || len(p.Options) != 0 {
+		t.Errorf("player = %+v, want an empty one", p)
+	}
+	beside := layout.Split.After.Split
+	if beside.Before.Block == nil || beside.Before.Block.Flavor != "noah.wave.library" || beside.Before.Block.Options["path"] != cdb ||
+		beside.After.Block == nil || beside.After.Block.Flavor != "noah.wave.tree" {
+		t.Errorf("blocks beside the player are wrong: %+v, %+v", beside.Before, beside.After)
+	}
+	// a track already has a player, so the flag changes nothing
+	plain, _ := windowFor(track, false)
+	flagged, _ := windowFor(track, true)
+	p1, _ := json.Marshal(plain)
+	p2, _ := json.Marshal(flagged)
+	if string(p1) != string(p2) {
+		t.Errorf("-player changed a track's window: %s", p2)
+	}
 	// a track with no library beside it opens only the player
 	bare := t.TempDir()
 	solo := filepath.Join(bare, "solo.flac")
 	if err := os.WriteFile(solo, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	win, err = windowFor(solo)
+	win, err = windowFor(solo, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +91,7 @@ func TestWindowFor(t *testing.T) {
 
 func TestOpenTab(t *testing.T) {
 	t.Setenv("REX_BLOCK", "")
-	if err := openTab(t.Context(), "x.flac"); err == nil || !strings.Contains(err.Error(), "Rex terminal") {
+	if err := openTab(t.Context(), "x.flac", false); err == nil || !strings.Contains(err.Error(), "Rex terminal") {
 		t.Errorf("outside Rex: %v", err)
 	}
 	dir := t.TempDir()
@@ -82,7 +110,7 @@ func TestOpenTab(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	t.Setenv("REX_BLOCK", "block:test")
-	if err := openTab(t.Context(), track); err != nil {
+	if err := openTab(t.Context(), track, false); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(record)

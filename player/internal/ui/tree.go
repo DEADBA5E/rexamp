@@ -31,6 +31,7 @@ type Tree struct {
 	closed          map[string]bool
 	rows            []treeRow
 	cursor, offset  int
+	helpOpen        bool
 }
 
 func (t *Tree) Load(lists []library.Playlist) {
@@ -149,7 +150,18 @@ func (t *Tree) Reveal(id string) {
 	t.Select(id)
 }
 
-func (t *Tree) visible() int { return max(1, t.Height-treeTop-1) }
+func (t *Tree) visible() int { return max(1, t.Height-treeTop-t.footer().rows()) }
+
+// ! treeHelp lists the actions of the sets block.
+var treeHelp = help{actions: []string{"↵ play", "s star", "S best", "e archive", ". next set", "^z undo"}}
+
+func (t *Tree) footer() footer {
+	text, tint := t.Message, red
+	if text == "" {
+		text, tint = t.Notice, white
+	}
+	return newFooter(treeHelp, t.Width, t.Height-treeTop-1, t.helpOpen, text, tint)
+}
 
 func (t *Tree) move(delta int) TreeAction {
 	before := t.cursor
@@ -209,7 +221,7 @@ func (t *Tree) Handle(e Event) TreeAction {
 		return t.move(1)
 	case Press:
 		at := t.offset + e.Y - treeTop
-		if e.Y < treeTop || e.Y >= t.Height-1 || at >= len(t.rows) {
+		if e.Y < treeTop || e.Y-treeTop >= t.visible() || at >= len(t.rows) {
 			return TreeAction{}
 		}
 		t.cursor = at
@@ -234,6 +246,10 @@ func (t *Tree) key(r rune) TreeAction {
 		return t.show(true)
 	case '.':
 		return t.next()
+	case '?':
+		t.helpOpen = !t.helpOpen
+	case keyEscape:
+		t.helpOpen = false
 	case KeyUndo:
 		return TreeAction{Undo: true}
 	case ' ', 's', 'S', 'e', 'n', 'p':
@@ -299,11 +315,11 @@ func (t *Tree) Frame() Frame {
 	edge := t.Width - 1
 	for i := len(names) - 1; i >= 0; i-- {
 		columns[i] = edge
-		edge -= max(6, len([]rune(names[i]))+2)
+		edge -= max(6, textWidth(names[i])+2)
 	}
 	right := func(row []cell, column int, text string, tint color) {
 		if column < len(columns) {
-			put(row, columns[column]-len([]rune(text)), text, tint)
+			put(row, columns[column]-textWidth(text), text, tint)
 		}
 	}
 	put(rows[0], 1, fit(fmt.Sprintf("%d of %d sets done", done, sets), edge-1), gray)
@@ -341,13 +357,6 @@ func (t *Tree) Frame() Frame {
 			}
 		}
 	}
-	footer, tint := "↵ play  s star  S best  e archive  . next set  ^z undo", faint
-	switch {
-	case t.Message != "":
-		footer, tint = t.Message, red
-	case t.Notice != "":
-		footer, tint = t.Notice, white
-	}
-	put(rows[t.Height-1], 0, fit(footer, t.Width), tint)
+	t.footer().draw(rows)
 	return rows
 }
