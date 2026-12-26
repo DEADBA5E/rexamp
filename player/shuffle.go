@@ -33,6 +33,12 @@ func (sh *shuffle) reset(path string) {
 // ! queue are passed over. Going forward past the last played track picks one that hasn't played in this round, and
 // ! starts a new round once all have. The path is empty before the first track, or when tracks is.
 func (sh *shuffle) step(current string, tracks []string, direction int) string {
+	return sh.stepAmong(current, tracks, direction, func(string) bool { return true })
+}
+
+// ! stepAmong is step passing over tracks that aren't playable, as if they had left the queue. It asks playable only
+// ! about the tracks it would pick, since asking about every track of a large library takes a while.
+func (sh *shuffle) stepAmong(current string, tracks []string, direction int, playable func(string) bool) string {
 	if sh.at >= len(sh.played) || sh.played[sh.at] != current {
 		sh.reset(current)
 	}
@@ -41,7 +47,7 @@ func (sh *shuffle) step(current string, tracks []string, direction int) string {
 		queued[t] = true
 	}
 	for i := sh.at + direction; i >= 0 && i < len(sh.played); i += direction {
-		if queued[sh.played[i]] {
+		if queued[sh.played[i]] && playable(sh.played[i]) {
 			sh.at = i
 			return sh.played[i]
 		}
@@ -49,20 +55,32 @@ func (sh *shuffle) step(current string, tracks []string, direction int) string {
 	if direction < 0 {
 		return ""
 	}
-	left := sh.unplayed(tracks, sh.played[sh.round:])
-	if len(left) == 0 {
+	next := sh.pick(sh.unplayed(tracks, sh.played[sh.round:]), playable)
+	if next == "" {
 		sh.round = len(sh.played)
-		if left = sh.unplayed(tracks, []string{current}); len(left) == 0 {
-			left = sh.unplayed(tracks, nil)
+		if next = sh.pick(sh.unplayed(tracks, []string{current}), playable); next == "" {
+			next = sh.pick(sh.unplayed(tracks, nil), playable)
 		}
 	}
-	if len(left) == 0 {
+	if next == "" {
 		return ""
 	}
-	next := left[sh.rand.IntN(len(left))]
 	sh.played = append(sh.played, next)
 	sh.at = len(sh.played) - 1
 	return next
+}
+
+// ! pick draws one of the playable tracks of left, each as likely as the others. It draws from all of left and
+// ! draws again without any that turn out unplayable.
+func (sh *shuffle) pick(left []string, playable func(string) bool) string {
+	for len(left) > 0 {
+		i := sh.rand.IntN(len(left))
+		if playable(left[i]) {
+			return left[i]
+		}
+		left = slices.Delete(left, i, i+1)
+	}
+	return ""
 }
 
 // ! unplayed has each of tracks once, in order, without those in played.
@@ -103,7 +121,7 @@ func (s *session) stepShuffled(ctx context.Context, direction int) error {
 	if err != nil {
 		return err
 	}
-	next := s.shuffle.step(s.path, tracks, direction)
+	next := s.shuffle.stepAmong(s.path, tracks, direction, library.Playable)
 	if next == "" {
 		return nil
 	}
@@ -114,7 +132,8 @@ func (s *session) stepShuffled(ctx context.Context, direction int) error {
 }
 
 // ! shuffled lists the tracks a shuffle picks from: the playlist the track was started from, or else every track
-// ! of its library, or with no library its folder; without missing files and tracks the view doesn't show.
+// ! of its library, or with no library its folder; without tracks the view doesn't show. stepAmong passes over
+// ! missing files.
 // ! numbers has the place of each in the playlist.
 func (s *session) shuffled(ctx context.Context) (tracks []string, numbers map[string]int, err error) {
 	if s.queue.Playlist != "" {
@@ -124,7 +143,7 @@ func (s *session) shuffled(ctx context.Context) (tracks []string, numbers map[st
 		}
 		numbers = map[string]int{}
 		for i, path := range paths {
-			if _, dup := numbers[path]; !dup && shown[i] && library.Playable(path) {
+			if _, dup := numbers[path]; !dup && shown[i] {
 				tracks, numbers[path] = append(tracks, path), i+1
 			}
 		}
@@ -136,7 +155,7 @@ func (s *session) shuffled(ctx context.Context) (tracks []string, numbers map[st
 			return nil, nil, err
 		}
 		for path, e := range located {
-			if s.queue.View.Shows(e.Archived) && library.Playable(path) {
+			if s.queue.View.Shows(e.Archived) {
 				tracks = append(tracks, path)
 			}
 		}
