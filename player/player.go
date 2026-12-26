@@ -7,13 +7,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
-	"rex-wave/internal/audio"
+	"rex-wave/internal/audiod"
 	"rex-wave/internal/control"
 	"rex-wave/internal/library"
 	"rex-wave/internal/ui"
@@ -42,19 +40,24 @@ func loadTrack(ctx context.Context, path, dbPath string) (*library.Track, error)
 var errNotListed = errors.New("no library lists this track, so it can't be starred or archived")
 
 type decoded struct {
-	path   string
-	player *audio.Player
-	wave   *wave.Wave
-	err    error
+	path     string
+	player   track
+	wave     *wave.Wave
+	attached bool
+	err      error
 }
 
 type session struct {
-	dbPath   string
-	output   func() (*audio.Output, error)
+	dbPath string
+	audio  backend
+	// ! id names the player in the backend. While reattach is set, the next track opened may be
+	// ! the one the player still plays from before the helper restarted.
+	id       string
+	reattach bool
 	ready    chan decoded
 	model    *ui.Model
 	path     string
-	player   *audio.Player
+	player   track
 	stop     context.CancelFunc
 	playing  atomic.Value
 	resume   resume
@@ -65,25 +68,6 @@ type session struct {
 type resume struct {
 	at     float64
 	paused bool
-}
-
-func (s *session) decode(ctx context.Context, path string, needWave bool) decoded {
-	d := decoded{path: path}
-	pcm, err := audio.Decode(ctx, path)
-	if err != nil {
-		d.err = err
-		return d
-	}
-	if needWave {
-		d.wave = wave.FromPCM(pcm, audio.SampleRate)
-	}
-	out, err := s.output()
-	if err != nil {
-		d.err = err
-		return d
-	}
-	d.player = out.Player(pcm)
-	return d
 }
 
 func (s *session) open(ctx context.Context, path string) error {
@@ -105,8 +89,10 @@ func (s *session) open(ctx context.Context, path string) error {
 	s.playing.Store(path)
 	s.model = &ui.Model{Track: track, Playlist: s.queue.Name, Loading: true, Paused: s.resume.paused, Width: s.model.Width, Height: s.model.Height}
 	ctx, s.stop = context.WithCancel(ctx)
+	o := audiod.OpenOptions{Wave: track.Wave == nil, Attach: s.reattach, Title: track.Title, Artist: track.Artist}
+	s.reattach = false
 	go func() {
-		d := s.decode(ctx, path, track.Wave == nil)
+		d := s.audio.Open(ctx, s.id, path, o)
 		select {
 		case s.ready <- d:
 		case <-ctx.Done():
@@ -128,9 +114,13 @@ func (s *session) start(d decoded) error {
 	}
 	s.player = d.player
 	s.model.Transport = d.player
-	go debug.FreeOSMemory()
 	from := s.resume
 	s.resume = resume{}
+	if d.attached {
+		// ! A track that ended while no helper ran moves on at the next tick.
+		s.sounding = true
+		return nil
+	}
 	if from.at > 0 {
 		if err := d.player.Seek(min(from.at, d.player.Duration())); err != nil {
 			return err
@@ -287,16 +277,14 @@ func (s *session) tick(ctx context.Context) error {
 	return s.step(ctx, 1)
 }
 
-func openOutput(volume float64) func() (*audio.Output, error) {
-	return sync.OnceValues(func() (*audio.Output, error) { return audio.NewOutput(volume) })
-}
-
-func newSession(dbPath string, output func() (*audio.Output, error)) *session {
+func newSession(dbPath string, audio backend, id string) *session {
 	s := &session{
-		dbPath: dbPath,
-		output: output,
-		ready:  make(chan decoded),
-		model:  &ui.Model{Track: &library.Track{Title: "Choose a file to play"}},
+		dbPath:   dbPath,
+		audio:    audio,
+		id:       id,
+		reattach: id != "",
+		ready:    make(chan decoded),
+		model:    &ui.Model{Track: &library.Track{Title: "Choose a file to play"}},
 	}
 	s.playing.Store("")
 	return s
@@ -339,6 +327,8 @@ type command struct {
 	Skip   bool
 	Show   string
 	Play   bool
+	// ! Step is 1 for the next track and -1 for the previous, from the media controls.
+	Step int
 }
 
 func (s *session) clearMessage() {
@@ -355,6 +345,8 @@ func (s *session) apply(ctx context.Context, c command) error {
 		return s.open(ctx, c.Open)
 	case c.Skip:
 		return s.skip(ctx)
+	case c.Step != 0:
+		return s.step(ctx, c.Step)
 	case s.player == nil && c.Seek != nil:
 		s.resume.at = *c.Seek
 	case s.player == nil && c.Toggle:
@@ -416,7 +408,7 @@ func play(ctx context.Context, path, dbPath string, volume float64, paused bool)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	s := newSession(dbPath, openOutput(volume))
+	s := newSession(dbPath, newInProcess(volume), "")
 	s.resume.paused = paused
 	if err := s.open(ctx, path); err != nil {
 		return err
