@@ -785,25 +785,18 @@ func (t *Table) tabs() []tab {
 				name += " (" + strings.Join(notes, ", ") + ")"
 			}
 		}
-		width := len([]rune(name))
+		width := textWidth(name)
 		tabs = append(tabs, tab{tableColumn{name: name, x: x, width: width}, i})
 		x += width + 3
 	}
 	return tabs
 }
 
-func fit(text string, width int) string {
-	if r := []rune(text); len(r) > width {
-		return string(r[:max(0, width-1)]) + "…"
-	}
-	return text
-}
-
 func (c tableColumn) put(row []cell, text string, fg color) {
 	text = fit(text, c.width)
 	x := c.x
 	if c.right {
-		x += c.width - len([]rune(text))
+		x += c.width - textWidth(text)
 	}
 	put(row, x, text, fg)
 }
