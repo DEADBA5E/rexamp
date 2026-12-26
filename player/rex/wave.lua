@@ -173,20 +173,27 @@ end
 
 -- ! Closing a tab keeps its blocks running, in no window, for as long as the close can be undone.
 -- ! The helper hears which blocks are in no window, so that it pauses them and plays elsewhere.
+-- ! revive leaves out hidden blocks, so one that shows again with an error is revived then.
 -- ! Rex refuses API calls while it reads a process, so this runs only in callbacks of a block.
 local function reconcile()
   local ids = {}
   for id in pairs(blocks) do ids[#ids + 1] = id end
   if #ids == 0 then return end
   local found = rex.call("target.resolve", { kinds = { "block" }, queries = ids })
+  local shown
   for _, result in ipairs(found and found.results or {}) do
     local block = blocks[result.query]
     local hidden = not (result.status == "resolved" and result.target.window_id)
     if block and hidden ~= (block.cache.hidden or false) then
       block.cache.hidden = hidden
-      if not block.cache.error then send(block, { hidden = hidden }) end
+      if not block.cache.error then
+        send(block, { hidden = hidden })
+      elseif not hidden then
+        shown = true
+      end
     end
   end
+  if shown then revive() end
 end
 
 -- ! One block at a time carries the timer that calls reconcile.
