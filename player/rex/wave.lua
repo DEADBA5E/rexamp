@@ -222,6 +222,7 @@ for _, key in ipairs({ "up", "down", "0", "1", "2", "3", "4", "5", "6", "7", "8"
 bind(player, "space", { key = " " })
 bind(player, "shift+s", { key = "S" })
 bind(player, "ctrl+z", { key = "\26" })
+bind(player, "escape", { key = "\27" })
 
 local function mouse(self, event)
   local kind = event.kind
@@ -387,6 +388,7 @@ for name, key in pairs({ enter = "\r", space = " " }) do bind(tree, name, { key 
 for _, key in ipairs({ "s", "e", "n", "p", ".", "q" }) do bind(tree, key, { key = key }) end
 bind(tree, "shift+s", { key = "S" })
 bind(tree, "ctrl+z", { key = "\26" })
+bind(tree, "escape", { key = "\27" })
 
 for _, key in ipairs({ "left", "right", "up", "down" }) do bind(library, key, { key = key }) end
 for _, key in ipairs({ "up", "down" }) do bind(library, "shift+" .. key, { key = key, shift = true }) end
@@ -397,3 +399,7 @@ bind(library, "ctrl+z", { key = "\26" })
 -- ! Lua blocks have no catch-all key handler, so searching binds each character.
 for key in ("abcdefghijklmnopqrstuvwxyz0123456789/.-&'(),!?#"):gmatch(".") do bind(library, key, { key = key }) end
 for key in ("abcdefghijklmnopqrstuvwxyz"):gmatch(".") do bind(library, "shift+" .. key, { key = key:upper() }) end
+
+-- ! ? opens a block's full help. Rex wants the character itself: it ignores shift+/ because what shift types
+-- ! depends on the keyboard layout. The library binds ? with its search characters, where it also types in a search.
+for _, kind in ipairs({ player, tree }) do bind(kind, "?", { key = "?" }) end

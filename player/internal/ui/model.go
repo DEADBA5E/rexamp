@@ -26,14 +26,16 @@ type Model struct {
 	Shuffle   bool
 	// ! Loading and Paused describe a track that has no Transport yet.
 	Loading, Paused bool
-	Width, Height   int
-	zoom            int
-	dragging        bool
-	dragStart       float64
-	dragOverview    bool
-	gains           map[float64]float64
-	mainRead        reading
-	overviewRead    reading
+	// ! HelpOpen shows every action below the wave. It outlives the track, so the player carries it to the next.
+	HelpOpen      bool
+	Width, Height int
+	zoom          int
+	dragging      bool
+	dragStart     float64
+	dragOverview  bool
+	gains         map[float64]float64
+	mainRead      reading
+	overviewRead  reading
 	// ! back is where playback was before the seeks of the last backWindow, which b returns to until backUntil.
 	back      float64
 	backUntil time.Time
@@ -166,7 +168,7 @@ func (m *Model) Handle(e Event) (quit bool, err error) {
 		m.zoomBy(-1)
 	case Press:
 		l := m.layout()
-		if e.Y <= 0 || e.Y >= l.footer {
+		if e.Y <= 0 || e.Y >= l.helpTop {
 			return false, nil
 		}
 		m.dragOverview = e.Y >= l.overview && e.Y < l.overview+l.overviewRows
@@ -203,6 +205,10 @@ func (m *Model) key(r rune) (quit bool, err error) {
 		m.zoomBy(1)
 	case r == '-':
 		m.zoomBy(-1)
+	case r == '?':
+		m.HelpOpen = !m.HelpOpen
+	case r == keyEscape:
+		m.HelpOpen = false
 	case r == '[':
 		return false, m.nextCue(-1)
 	case r == ']':
