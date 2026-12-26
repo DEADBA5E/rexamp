@@ -17,6 +17,8 @@ type Transport interface {
 const minSpan = 4
 
 type Model struct {
+	// ! frames are the last two Frames, newest first. Each call draws over the older one's cells.
+	frames    [2]Frame
 	Track     *library.Track
 	Transport Transport
 	Message   string

@@ -60,8 +60,10 @@ func (m *Model) layout() layout {
 
 func (m *Model) Render() []string { return m.Frame().Lines() }
 
+// ! Frame draws the player. The frame it returns holds until the call after next, so a caller can compare each
+// ! frame with the one before.
 func (m *Model) Frame() Frame {
-	rows := blank(m.Width, m.Height)
+	rows := m.canvas()
 	if m.Height < 3 || m.Width < 10 {
 		return rows
 	}
@@ -99,6 +101,23 @@ func (m *Model) Frame() Frame {
 		m.overview(rows[l.overview:l.overview+l.overviewRows], pos, total)
 	}
 	return rows
+}
+
+// ! canvas is a blank frame of the model's size, made of the older of the last two frames' cells when it had the same
+// ! size, since a playing block draws 20 frames a second.
+func (m *Model) canvas() Frame {
+	f := m.frames[1]
+	if len(f) != max(0, m.Height) || len(f) > 0 && len(f[0]) != m.Width {
+		f = blank(m.Width, m.Height)
+	} else {
+		for _, row := range f {
+			for x := range row {
+				row[x] = cell{ch: ' '}
+			}
+		}
+	}
+	m.frames = [2]Frame{f, m.frames[0]}
+	return f
 }
 
 func blank(width, height int) Frame {
