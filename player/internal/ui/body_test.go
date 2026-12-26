@@ -1,0 +1,169 @@
+package ui
+
+import (
+	"testing"
+
+	"rex-wave/internal/library"
+	"rex-wave/internal/wave"
+)
+
+// shaped returns the upper half of a mirrored wave of the given entries, shaped but not painted, so its cells hold
+// band masks, with width columns over the whole wave.
+func shaped(bands [][3]uint8, width, height int) [][]cell {
+	w := wave.New(bands, wave.DetailRate)
+	m := &Model{Width: width, Height: height, Transport: &fakeTransport{total: w.Duration()}, Track: &library.Track{Title: "t", Wave: w}}
+	rows := blank(width, height)
+	start, perColumn := m.window()
+	m.mirrored(rows, start, perColumn)
+	return rows[:height/2]
+}
+
+// tones counts the cells of column x that show the body, and those that show the halo, in either color.
+func tones(rows [][]cell, x int) (body, halos int) {
+	for _, row := range rows {
+		c := row[x]
+		hasBody, hasHalo := false, false
+		for _, m := range []color{c.fg, c.bg} {
+			hasBody = hasBody || m != none && m&halo == 0
+			hasHalo = hasHalo || m&halo != 0
+		}
+		if hasBody {
+			body++
+		}
+		if hasHalo {
+			halos++
+		}
+	}
+	return body, halos
+}
+
+func TestSteadyLevelHasNoHalo(t *testing.T) {
+	bands := make([][3]uint8, 10*wave.DetailRate)
+	for i := range bands {
+		bands[i] = [3]uint8{90, 50, 20}
+	}
+	rows := shaped(bands, 20, 24)
+	for x := range 20 {
+		if body, halos := tones(rows, x); halos > 0 || body == 0 {
+			t.Errorf("column %d of a steady level: %d cells of body, %d of halo", x, body, halos)
+		}
+	}
+}
+
+func TestSpikeHasTallHaloOverShortBody(t *testing.T) {
+	bands := make([][3]uint8, 10*wave.DetailRate)
+	for i := range bands {
+		bands[i] = [3]uint8{5, 5, 5}
+	}
+	bands[len(bands)/2+wave.DetailRate/2] = [3]uint8{127, 127, 127} // the middle of column 5
+	rows := shaped(bands, 10, 24)
+	body, halos := tones(rows, 5)
+	if body == 0 || halos < 3*body {
+		t.Errorf("one spike over quiet entries: %d cells of body under %d of halo", body, halos)
+	}
+	// The body sits toward the middle, under the halo.
+	for y := len(rows) - body; y < len(rows); y++ {
+		if c := rows[y][5]; c.fg&halo != 0 && c.bg&halo != 0 {
+			t.Errorf("row %d of the spike's column is all halo below the body's top", y)
+		}
+	}
+}
+
+// straddle shapes a cell resting on a, whose bands all reach past it and whose body ends k sub rows up from its bottom.
+func straddle(k int, a anchor) cell {
+	var bands [sub][3]float64
+	var body, levels [sub]float64
+	for s := range sub {
+		bands[s] = [3]float64{2, 2, 2}
+		body[s] = float64(k) / sub
+	}
+	for r := range levels {
+		levels[r] = (float64(sub-1-r) + 0.5) / sub
+	}
+	c, _ := sampled(&bands, &body, &levels, a, nil)
+	return c
+}
+
+// subRows returns the mask each sub row of c draws, top first, reading its left sub column.
+func subRows(c cell) (out [sub]color) {
+	shape := ^uint64(0)
+	for _, g := range glyphs {
+		if g.ch == c.ch {
+			shape = g.bits
+		}
+	}
+	if c.ch == ' ' {
+		shape = 0
+	}
+	for r := range sub {
+		on := shape>>(r*sub)&1 == 1
+		switch {
+		case on != c.reverse:
+			out[r] = c.fg
+		case c.reverse:
+			out[r] = none
+		default:
+			out[r] = c.bg
+		}
+	}
+	return out
+}
+
+func TestCellsStraddlingTheBodyShowBothTonesInOrder(t *testing.T) {
+	for k := 1; k < sub; k++ {
+		c := straddle(k, anchor{below: fullSupport})
+		rows := subRows(c)
+		for r, m := range rows {
+			if want := r < sub-k; m == none || (m&halo != 0) != want {
+				t.Errorf("body %d sub rows up: sub row %d is %d in %+v %q", k, r, m, c, c.ch)
+			}
+		}
+		// An edge cell has one color to draw with, so it shows one tone over the default background.
+		if c := straddle(k, anchor{plain: true, below: fullSupport}); c.bg != none || c.reverse || c.fg == none {
+			t.Errorf("body %d sub rows up: edge cell %+v %q", k, c, c.ch)
+		}
+	}
+	// Upside down, as the lower half draws it, the body stays toward the middle.
+	c := straddle(3, anchor{below: fullSupport})
+	if rows := subRows(upsideDown(c)); rows[0]&halo != 0 || rows[sub-1]&halo == 0 {
+		t.Errorf("upside down, %q shows %d at the top and %d at the bottom", upsideDown(c).ch, rows[0], rows[sub-1])
+	}
+}
+
+func TestHaloIsDimmerInTheSameHue(t *testing.T) {
+	p := mix(column(90, 60, 40))
+	for m := 1; m < masks; m++ {
+		for _, x := range []int{1, 5} { // played, then ahead
+			tn := toneAt(x, 3)
+			body, ring := painted(&p, m, tn), painted(&p, m|halo, tn)
+			if ring.l >= body.l-0.04 || ring.l < haloFloor-0.01 {
+				t.Errorf("mask %d column %d: halo lightness %v against body %v", m, x, ring.l, body.l)
+			}
+			if body.c > 0.03 && hueGap(ring.h, body.h) > 6 {
+				t.Errorf("mask %d column %d: halo hue %v against body %v", m, x, ring.h, body.h)
+			}
+			if body.c > 0.03 && ring.swatch().rel >= body.swatch().rel-0.05 {
+				t.Errorf("mask %d column %d: halo relative chroma %v against body %v", m, x, ring.swatch().rel, body.swatch().rel)
+			}
+		}
+		ahead, played := painted(&p, m|halo, toneAt(5, 3)), painted(&p, m|halo, toneAt(1, 3))
+		if played.l >= ahead.l-0.05 {
+			t.Errorf("mask %d: played halo lightness %v against %v ahead", m, played.l, ahead.l)
+		}
+	}
+}
+
+func TestEdgeCellsStayPlainAcrossTheBody(t *testing.T) {
+	w := percussive(60)
+	for _, zoom := range []int{0, 2, 4} {
+		f := &fakeTransport{pos: 20, total: w.Duration(), playing: true}
+		m := &Model{Width: 90, Height: 30, Transport: f, Track: &library.Track{Title: "t", Wave: w}, zoom: zoom}
+		for y, row := range m.Frame() {
+			for _, c := range []cell{row[0], row[len(row)-1]} {
+				if c.bg != none || c.reverse {
+					t.Fatalf("zoom %d row %d: edge cell %q has a background", zoom, y, c.ch)
+				}
+			}
+		}
+	}
+}

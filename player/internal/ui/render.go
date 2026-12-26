@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"math/bits"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -254,15 +255,23 @@ type grid [sub][sub]uint8
 
 // ! samples reads the wave sub times per terminal column, each over a column-wide window centered on its eighth.
 // ! The windows overlap, so the wave is as calm as one window per column would draw it, but its edges move in eighths.
-func (m *Model) samples(last *reading, start, step float64) [][3]float64 {
+// ! It returns each sample's bands and its body, the height of its loudest band's RMS, which the bands reach past.
+func (m *Model) samples(last *reading, start, step float64) ([][3]float64, []float64) {
 	key := reading{wave: m.Track.Wave, start: start, step: step, n: m.Width * sub}
 	if last.out != nil && last.wave == key.wave && last.start == key.start && last.step == key.step && last.n == key.n {
-		return last.out
+		return last.out, last.body
 	}
-	key.out = smooth(m.Track.Wave.Spans(start, step, step*sub, key.n), sub/4)
+	out, rms := m.Track.Wave.Spans(start, step, step*sub, key.n)
+	key.out = smooth(out, sub/4)
+	// Smoothing keeps order, so each band's smoothed RMS stays within its smoothed level.
+	rms = smooth(rms, sub/4)
+	key.body = slices.Grow(last.body[:0], key.n)[:key.n]
+	for i, r := range rms {
+		key.body[i] = max(r[0], r[1], r[2])
+	}
 	key.mixed = last.mixed[:0]
 	*last = key
-	return key.out
+	return key.out, key.body
 }
 
 // ! reading is the samples of one view, and the palettes mixed from them, kept between frames so a view that has not
@@ -272,6 +281,7 @@ type reading struct {
 	start, step float64
 	n           int
 	out         [][3]float64
+	body        []float64
 	mixed       []palette
 }
 
@@ -304,9 +314,9 @@ func (m *Model) mirrored(rows [][]cell, start, perColumn float64) {
 	half := len(rows) / 2
 	scale := float64(half * sub)
 	gain := m.gain(perColumn)
-	all := m.samples(&m.mainRead, start, perColumn/sub)
+	all, bodies := m.samples(&m.mainRead, start, perColumn/sub)
 	for x := range m.Width {
-		bands := (*[sub][3]float64)(all[x*sub:])
+		bands, body := (*[sub][3]float64)(all[x*sub:]), (*[sub]float64)(bodies[x*sub:])
 		// The upper half is drawn from the middle outward, so every cell knows what it rests on. The lower half is the
 		// upper one upside down, so the two meet exactly at the middle.
 		below := fullSupport
@@ -315,7 +325,7 @@ func (m *Model) mirrored(rows [][]cell, start, perColumn float64) {
 			for r := range levels {
 				levels[r] = (scale - (float64(y*sub+r) + 0.5)) / scale * gain
 			}
-			rows[y][x], below = sampled(bands, &levels, anchor{plain: x == 0 || x == m.Width-1, below: below})
+			rows[y][x], below = sampled(bands, body, &levels, anchor{plain: x == 0 || x == m.Width-1, below: below}, m.fitted())
 			rows[len(rows)-1-y][x] = upsideDown(rows[y][x])
 		}
 	}
@@ -338,16 +348,16 @@ func (m *Model) overview(rows [][]cell, pos, total float64) {
 func (m *Model) shapeOverview(rows [][]cell, perColumn float64) {
 	height := float64(len(rows) * sub)
 	gain := m.gain(perColumn)
-	all := m.samples(&m.overviewRead, 0, perColumn/sub)
+	all, bodies := m.samples(&m.overviewRead, 0, perColumn/sub)
 	for x := range m.Width {
-		bands := (*[sub][3]float64)(all[x*sub:])
+		bands, body := (*[sub][3]float64)(all[x*sub:]), (*[sub]float64)(bodies[x*sub:])
 		below := fullSupport
 		for y := len(rows) - 1; y >= 0 && below != (support{}); y-- {
 			var levels [sub]float64
 			for r := range levels {
 				levels[r] = (height - float64(y*sub+r) - 0.5) / height * gain
 			}
-			rows[y][x], below = sampled(bands, &levels, anchor{plain: x == 0 || x == m.Width-1, below: below})
+			rows[y][x], below = sampled(bands, body, &levels, anchor{plain: x == 0 || x == m.Width-1, below: below}, m.fitted())
 		}
 	}
 }
@@ -369,13 +379,17 @@ func (m *Model) gain(perColumn float64) float64 {
 	return g
 }
 
-// ! mask sets a bit for each band louder than level: 4 low, 2 mid, 1 high.
-func mask(bands [3]float64, level float64) uint8 {
+// ! mask sets a bit for each band louder than level: 4 low, 2 mid, 1 high. It adds halo where a band reaches level
+// ! but the body does not.
+func mask(bands [3]float64, body, level float64) uint8 {
 	var m uint8
 	for b, bit := range [3]uint8{4, 2, 1} {
 		if bands[b] > level {
 			m |= bit
 		}
+	}
+	if m != 0 && body <= level {
+		m |= halo
 	}
 	return m
 }
@@ -426,14 +440,41 @@ func outer(f, b uint8, g uint64) (s support) {
 	return s
 }
 
-// ! sampled shapes one cell from the bands of its sub columns and the level of each sub row, with band masks for
-// ! colors, and returns what the next cell up rests on. A band louder than one row is louder than every row below it,
-// ! so a cell whose top and bottom rows match is one color.
-func sampled(bands *[sub][3]float64, levels *[sub]float64, a anchor) (cell, support) {
-	first := mask(bands[0], levels[0])
+// ! fitKey is a cell's samples, as the samples each mask covers, and what the cell rests on.
+type fitKey struct {
+	planes planes
+	a      anchor
+}
+
+// ! fitted is a cell block fitted to a fitKey, and what the next cell up rests on.
+type fitted struct {
+	c  cell
+	up support
+}
+
+// ! fits remembers the cells block fitted. A view that has not moved, or has scrolled by whole columns, fits the same
+// ! cells again, so most frames fit none.
+type fits map[fitKey]fitted
+
+// ! maxFits bounds fits, which forgets them all when full.
+const maxFits = 1 << 13
+
+func (m *Model) fitted() fits {
+	if m.fits == nil {
+		m.fits = fits{}
+	}
+	return m.fits
+}
+
+// ! sampled shapes one cell from the bands and body of its sub columns and the level of each sub row, with band masks
+// ! for colors, and returns what the next cell up rests on. A band or body louder than one row is louder than every
+// ! row below it, so a cell whose top and bottom rows match is one color. Cells fitted before come from known, which
+// ! may be nil.
+func sampled(bands *[sub][3]float64, body, levels *[sub]float64, a anchor, known fits) (cell, support) {
+	first := mask(bands[0], body[0], levels[0])
 	same := true
 	for s := range sub {
-		if mask(bands[s], levels[0]) != first || mask(bands[s], levels[sub-1]) != first {
+		if mask(bands[s], body[s], levels[0]) != first || mask(bands[s], body[s], levels[sub-1]) != first {
 			same = false
 			break
 		}
@@ -441,52 +482,82 @@ func sampled(bands *[sub][3]float64, levels *[sub]float64, a anchor) (cell, supp
 	if same && (first == 0 || a.rests(first, first, ^uint64(0))) {
 		return pair('█', color(first), color(first)), outer(first, first, ^uint64(0))
 	}
-	var g grid
+	key := fitKey{a: a}
 	for r := range sub {
 		for s := range sub {
-			g[r][s] = mask(bands[s], levels[r])
+			key.planes[mask(bands[s], body[s], levels[r])] |= 1 << (r*sub + s)
 		}
 	}
-	c, f, b, glyph := block(&g, a)
-	return c, outer(f, b, glyph)
+	if done, ok := known[key]; ok {
+		return done.c, done.up
+	}
+	c, f, b, glyph := fitPlanes(&key.planes, a)
+	up := outer(f, b, glyph)
+	if known != nil {
+		if len(known) >= maxFits {
+			clear(known)
+		}
+		known[key] = fitted{c, up}
+	}
+	return c, up
 }
+
+// ! planes holds, for each mask, the samples of a cell that hold it, bit r*sub+s for row r and column s.
+type planes [2 * masks]uint64
 
 // ! A cell shows two colors, so block picks a glyph and two colors that get the fewest samples wrong, and returns them
 // ! with the glyph's bitmap. Each band it draws must rest on that band in the cell below, or it would float or overhang,
-// ! so band boundaries get side bars and quadrants without striping the wave. The cell holds band masks for colors.
+// ! so band boundaries get side bars and quadrants without striping the wave. The body's top is fitted the same way,
+// ! as the boundary between masks with and without halo. The cell holds band masks for colors.
 func block(g *grid, a anchor) (c cell, f, b uint8, glyph uint64) {
-	const empty = 0
-	var planes [masks]uint64
+	var p planes
 	for r := range sub {
 		for s := range sub {
-			planes[g[r][s]] |= 1 << (r*sub + s)
+			p[g[r][s]] |= 1 << (r*sub + s)
 		}
 	}
+	return fitPlanes(&p, a)
+}
+
+// ! fitPlanes is block over the samples of each mask.
+func fitPlanes(planes *planes, a anchor) (c cell, f, b uint8, glyph uint64) {
+	const empty = 0
 	// Empty and the colors in the cell. A color the cell does not hold scores all of its samples as wrong, so it is
 	// never better than empty.
-	try := []uint8{empty}
-	for m := uint8(1); m < uint8(masks); m++ {
+	var try [2 * masks]uint8 // try[0] is empty
+	n := 1
+	for m := uint8(1); m < 2*masks; m++ {
 		if planes[m] != 0 {
-			try = append(try, m)
+			try[n] = m
+			n++
 		}
 	}
 	c, fewest := cell{ch: ' '}, bits.OnesCount64(^planes[empty])
-	for _, m := range try[1:] { // try[0] is empty, which the blank cell above already covers
+	for _, m := range try[1:n] { // empty is the blank cell above
 		if miss := sub*sub - bits.OnesCount64(planes[m]); miss < fewest && a.rests(m, m, ^uint64(0)) {
 			c, f, b, glyph, fewest = pair('█', color(m), color(m)), m, m, ^uint64(0), miss
 		}
 	}
 	for _, gl := range glyphs {
-		for _, fg := range try {
-			for _, bg := range try {
-				if fg == bg || a.plain && (fg == empty || bg != empty) {
+		if fewest == 0 { // nothing beats a cell drawn exactly, and ties go to the glyph found first
+			break
+		}
+		// The samples each color gets wrong as the glyph's foreground, and as its background.
+		var on, off [2 * masks]int
+		for i, m := range try[:n] {
+			on[i], off[i] = bits.OnesCount64(gl.bits&^planes[m]), bits.OnesCount64(^gl.bits&^planes[m])
+		}
+		for i, fg := range try[:n] {
+			if on[i] >= fewest || a.plain && fg == empty {
+				continue
+			}
+			for j, bg := range try[:n] {
+				if i == j || a.plain && bg != empty {
 					continue
 				}
-				miss := bits.OnesCount64(gl.bits&^planes[fg]) + bits.OnesCount64(^gl.bits&^planes[bg])
-				if miss >= fewest || !a.rests(fg, bg, gl.bits) {
-					continue
+				if miss := on[i] + off[j]; miss < fewest && a.rests(fg, bg, gl.bits) {
+					c, f, b, glyph, fewest = pair(gl.ch, color(fg), color(bg)), fg, bg, gl.bits, miss
 				}
-				c, f, b, glyph, fewest = pair(gl.ch, color(fg), color(bg)), fg, bg, gl.bits, miss
 			}
 		}
 	}

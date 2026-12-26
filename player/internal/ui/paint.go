@@ -5,6 +5,11 @@ import "math"
 // ! masks is how many band masks there are: bit 4 is the low band, 2 the mid and 1 the high.
 const masks = 8
 
+// ! halo is the bit a band mask carries above the body, the height of the loudest band's RMS, and below the bands'
+// ! peaks. The body is drawn at full tone and the halo dimmer around it, so a dense passage reads as solid and a spiky
+// ! one as a thin core under a tall outline.
+const halo = masks
+
 // ! bandColors are the bands' own colors in OKLCH, low first: blue, orange and a warm near-white.
 var bandColors = [3]lch{{0.52, 0.22, 262}, {0.79, 0.17, 70}, {0.97, 0.015, 95}}
 
@@ -85,6 +90,12 @@ const (
 	playedDim = 0.55
 	// ! shadeDepth is how much lighter the middle of the wave is than its tips, as a fraction of lightness.
 	shadeDepth = 0.16
+	// ! haloDim is how much of its lightness above haloFloor the halo keeps against the body, and haloChroma how
+	// ! much of its relative chroma. haloFloor is about the lightness of a dark terminal's background, so a halo in
+	// ! the dimmed played part fades toward it and not past it.
+	haloDim    = 0.6
+	haloFloor  = 0.2
+	haloChroma = 0.6
 )
 
 // ! palette holds one column's color for each band mask.
@@ -135,14 +146,20 @@ func toneAt(x, head int) tone {
 	return t
 }
 
-// ! color returns the color of a band mask from palette p in tone t, with its lightness scaled by shade.
+// ! color returns the color of a band mask from palette p in tone t, with its lightness scaled by shade. A mask in
+// ! the halo is dimmer and duller than the same mask in the body.
 func (t tone) color(p *palette, mask color, shade float64) color {
 	if mask == none {
 		return none
 	}
-	s := p[mask]
+	s := p[mask&^halo]
 	l := s.l * t.dim * shade
-	c := s.shift(l-s.l, 0).rgb()
+	vivid := 0.0
+	if mask&halo != 0 {
+		l -= (1 - haloDim) * max(0, l-haloFloor)
+		vivid -= (1 - haloChroma) * s.rel
+	}
+	c := s.shift(l-s.l, vivid).rgb()
 	if c == none {
 		return 0x010101 // a black that does not read as no color
 	}

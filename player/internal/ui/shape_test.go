@@ -38,7 +38,7 @@ func overhangs(rows [][]cell, mirrored bool) (count, drawn int) {
 					} else if c.reverse {
 						paint = none
 					}
-					filled[y*sub+r][x*sub+s] = uint8(paint)
+					filled[y*sub+r][x*sub+s] = uint8(paint) &^ halo // the shape, whatever the tone
 				}
 			}
 		}

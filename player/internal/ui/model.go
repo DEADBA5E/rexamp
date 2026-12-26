@@ -36,6 +36,7 @@ type Model struct {
 	gains         map[float64]float64
 	mainRead      reading
 	overviewRead  reading
+	fits          fits
 	// ! back is where playback was before the seeks of the last backWindow, which b returns to until backUntil.
 	back      float64
 	backUntil time.Time
