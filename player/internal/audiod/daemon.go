@@ -108,6 +108,19 @@ func (c *conn) send(m message) {
 	}
 }
 
+// ! outgoing is a message to send once the daemon's lock is released, since a client that has stopped reading holds
+// ! a send for up to its write deadline.
+type outgoing struct {
+	to *conn
+	m  message
+}
+
+func sendAll(out []outgoing) {
+	for _, o := range out {
+		o.to.send(o.m)
+	}
+}
+
 type daemon struct {
 	Config
 	ctx  context.Context
@@ -234,16 +247,18 @@ func (d *daemon) read(c *conn) {
 // ! whether the process should exit.
 func (d *daemon) tick(now time.Time) bool {
 	d.mu.Lock()
-	exit := d.update(now)
+	exit, out := d.update(now)
 	info, publish := d.nowPlaying(now)
 	d.mu.Unlock()
+	sendAll(out)
 	if publish {
 		d.Media.Publish(info)
 	}
 	return exit
 }
 
-func (d *daemon) update(now time.Time) bool {
+// ! update returns the states to push along with whether to exit.
+func (d *daemon) update(now time.Time) (exit bool, out []outgoing) {
 	for id, e := range d.players {
 		if e.owner == nil && now.Sub(e.left) >= d.Grace {
 			d.drop(id, e)
@@ -255,17 +270,17 @@ func (d *daemon) update(now time.Time) bool {
 		st := state(e)
 		if st.Playing != e.sent.Playing || st.Ended != e.sent.Ended || st.Error != e.sent.Error || now.Sub(e.sentAt) >= 500*time.Millisecond {
 			e.sent, e.sentAt = st, now
-			e.owner.send(message{Player: id, State: &st})
+			out = append(out, outgoing{e.owner, message{Player: id, State: &st}})
 		}
 	}
 	if len(d.players) > 0 {
 		d.empty = time.Time{}
-		return false
+		return false, out
 	}
 	if d.empty.IsZero() {
 		d.empty = now
 	}
-	return len(d.conns) == 0 && d.served || now.Sub(d.empty) >= d.Idle
+	return len(d.conns) == 0 && d.served || now.Sub(d.empty) >= d.Idle, out
 }
 
 // ! nowPlaying is the Now Playing info for the active player, nil when it has no track, and
@@ -299,20 +314,26 @@ func (d *daemon) nowPlaying(now time.Time) (*media.Info, bool) {
 // ! remote acts on a command from the media controls for the active player, and says whether it did.
 func (d *daemon) remote(ev media.Event) bool {
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	ok, out := d.command(ev)
+	d.mu.Unlock()
+	sendAll(out)
+	return ok
+}
+
+// ! command is remote under the daemon's lock, returning what to send.
+func (d *daemon) command(ev media.Event) (bool, []outgoing) {
 	e := d.players[d.active]
 	switch {
 	case e == nil:
-		return false
+		return false, nil
 	case ev.Command == media.Next || ev.Command == media.Previous:
 		// ! The client steps on from a track that is still decoding too.
 		if e.owner == nil {
-			return false
+			return false, nil
 		}
-		e.owner.send(message{Player: d.active, Remote: ev.Command.String()})
-		return true
+		return true, []outgoing{{e.owner, message{Player: d.active, Remote: ev.Command.String()}}}
 	case e.track == nil:
-		return false
+		return false, nil
 	}
 	var err error
 	switch ev.Command {
@@ -327,19 +348,19 @@ func (d *daemon) remote(ev media.Event) bool {
 	case media.Seek:
 		err = e.track.Seek(min(max(ev.At, 0), e.track.Duration()))
 	default:
-		return false
+		return false, nil
 	}
 	e.touched = true
 	if err != nil {
 		slog.Warn("media command failed", "command", ev.Command, "err", err)
-		return false
+		return false, nil
 	}
-	if e.owner != nil {
-		st := state(e)
-		e.sent, e.sentAt = st, time.Now()
-		e.owner.send(message{Player: d.active, State: &st})
+	if e.owner == nil {
+		return true, nil
 	}
-	return true
+	st := state(e)
+	e.sent, e.sentAt = st, time.Now()
+	return true, []outgoing{{e.owner, message{Player: d.active, State: &st}}}
 }
 
 func (d *daemon) drop(id string, e *entry) {
@@ -382,11 +403,10 @@ func (d *daemon) handle(c *conn, r request) {
 		d.served = true
 		reply.Version, reply.PID = d.Version, os.Getpid()
 	case "open":
-		if d.attach(c, r, &reply) {
-			break
-		}
 		d.mu.Unlock()
-		d.open(c, r)
+		if !d.attach(c, r) {
+			d.open(c, r)
+		}
 		return
 	case "active":
 		d.active = r.Player
@@ -431,23 +451,43 @@ func (d *daemon) handle(c *conn, r request) {
 }
 
 // ! attach gives c the player that already plays r.Path under r.Player, if r asks for it and there is one.
-func (d *daemon) attach(c *conn, r request, reply *message) bool {
-	e := d.players[r.Player]
-	if !r.Attach || e == nil || e.path != r.Path || e.track == nil {
+// ! It works out the wave without holding the daemon's lock, which takes a while for a long track, and gives up to
+// ! open the track anew if the player changed meanwhile.
+func (d *daemon) attach(c *conn, r request) bool {
+	if !r.Attach {
 		return false
+	}
+	d.mu.Lock()
+	e := d.players[r.Player]
+	if e == nil || e.path != r.Path || e.track == nil {
+		d.mu.Unlock()
+		return false
+	}
+	w, pcm := e.wave, e.pcm
+	d.mu.Unlock()
+	if r.Wave && w == nil {
+		w = wave.FromPCM(pcm, audio.SampleRate)
+	}
+	d.mu.Lock()
+	if d.players[r.Player] != e {
+		d.mu.Unlock()
+		return false
+	}
+	if r.Wave && e.wave == nil {
+		e.wave = w
 	}
 	e.owner, e.left = c, time.Time{}
 	e.title, e.artist = r.Title, r.Artist
 	e.track.SetVolume(r.Volume)
-	if r.Wave && e.wave == nil {
-		e.wave = wave.FromPCM(e.pcm, audio.SampleRate)
-	}
-	if r.Wave {
-		reply.Wave = encodeWave(e.wave)
-	}
 	st := state(e)
 	e.sent, e.sentAt = st, time.Now()
-	reply.State, reply.Attached = &st, e.touched
+	reply := message{Re: r.ID, State: &st, Attached: e.touched}
+	w = e.wave
+	d.mu.Unlock()
+	if r.Wave {
+		reply.Wave = encodeWave(w)
+	}
+	c.send(reply)
 	return true
 }
 
