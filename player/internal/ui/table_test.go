@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -106,18 +108,24 @@ func TestTableSpace(t *testing.T) {
 }
 
 func TestTableOverview(t *testing.T) {
+	click := func(x, y int) []Event { return []Event{{Kind: Press, X: x, Y: y}, {Kind: Release, X: x, Y: y}} }
 	tests := []struct {
 		name    string
 		playing string
 		events  []Event
 		want    Pick
 	}{
-		{"other track opens there", "/b", []Event{{Kind: Press, X: 16, Y: 3}}, Pick{Path: "/d", At: 200}},
-		{"playing track seeks", "/d", []Event{{Kind: Press, X: 12, Y: 3}}, Pick{Path: "/d", At: 100, Seek: true}},
-		{"in a playlist", "/b", append(keys("\to"), Event{Kind: Press, X: 8, Y: 3}), Pick{Path: "/a", From: Place{Playlist: "set", Name: "Set", Number: 2}}},
+		{"press alone starts nothing", "/b", []Event{{Kind: Press, X: 16, Y: 3}}, Pick{}},
+		{"other track opens there", "/b", click(16, 3), Pick{Path: "/d", At: 200}},
+		{"playing track seeks", "/d", click(12, 3), Pick{Path: "/d", At: 100, Seek: true}},
+		{"in a playlist", "/b", append(keys("\to"), click(8, 3)...), Pick{Path: "/a", From: Place{Playlist: "set", Name: "Set", Number: 2}}},
 		{"playlist sorted by title keeps its number", "/b", append(keys("\tt"), Event{Kind: Rune, Rune: keyEnter}), Pick{Path: "/b", From: Place{Playlist: "set", Name: "Set", Number: 3}}},
-		{"drag scrubs", "/d", []Event{{Kind: Press, X: 8, Y: 3}, {Kind: Drag, X: 20, Y: 7}}, Pick{At: 300, Seek: true}},
-		{"drag past the end stays in the track", "/d", []Event{{Kind: Press, X: 8, Y: 3}, {Kind: Drag, X: 70, Y: 3}}, Pick{At: 375, Seek: true}},
+		{"release where the pointer moved", "/d", []Event{{Kind: Press, X: 8, Y: 3}, {Kind: Drag, X: 20, Y: 3}, {Kind: Release, X: 20, Y: 3}}, Pick{Path: "/d", At: 300, Seek: true}},
+		{"release past the end cancels", "/d", []Event{{Kind: Press, X: 8, Y: 3}, {Kind: Drag, X: 70, Y: 3}, {Kind: Release, X: 70, Y: 3}}, Pick{}},
+		{"release on another row cancels", "/b", []Event{{Kind: Press, X: 16, Y: 3}, {Kind: Release, X: 16, Y: 4}}, Pick{}},
+		{"release on the edge of the block cancels", "/b", []Event{{Kind: Press, X: 16, Y: 3}, {Kind: Release, X: 0, Y: 3}}, Pick{}},
+		{"back on the overview before release starts", "/b", []Event{{Kind: Press, X: 16, Y: 3}, {Kind: Drag, X: 16, Y: 5}, {Kind: Release, X: 12, Y: 3}}, Pick{Path: "/d", At: 100}},
+		{"escape cancels", "/b", []Event{{Kind: Press, X: 16, Y: 3}, {Kind: Rune, Rune: keyEscape}, {Kind: Release, X: 16, Y: 3}}, Pick{}},
 		{"drag from a title does nothing", "/d", []Event{{Kind: Press, X: 60, Y: 3}, {Kind: Drag, X: 12, Y: 3}}, Pick{}},
 		{"move after release does nothing", "/d", []Event{{Kind: Press, X: 8, Y: 3}, {Kind: Release}, {Kind: Drag, X: 12, Y: 3}}, Pick{}},
 	}
@@ -134,6 +142,92 @@ func TestTableOverview(t *testing.T) {
 				t.Errorf("pick = %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestTableAimMarker(t *testing.T) {
+	marker := func(frame Frame) (at [2]int, label, footer string) {
+		at = [2]int{-1, -1}
+		for y, row := range frame {
+			for x, c := range row {
+				if c.ch == '│' {
+					at = [2]int{x, y}
+				}
+			}
+		}
+		text := func(row []cell) string {
+			var b strings.Builder
+			for _, c := range row {
+				b.WriteRune(c.ch)
+			}
+			return strings.TrimSpace(b.String())
+		}
+		if at[1] >= 0 {
+			for _, field := range strings.Fields(text(frame[at[1]])) {
+				if strings.HasPrefix(field, "▸") {
+					label = field
+				}
+			}
+		}
+		return at, label, text(frame[len(frame)-1])
+	}
+	tests := []struct {
+		name    string
+		playing string
+		events  []Event
+		at      [2]int
+		label   string
+		footer  string
+	}{
+		{"press on another track", "/b", []Event{{Kind: Press, X: 16, Y: 3}}, [2]int{16, 3}, "▸3:20", "Release to start Delta at 3:20  esc cancel"},
+		{"press on the playing track", "/d", []Event{{Kind: Press, X: 12, Y: 3}}, [2]int{12, 3}, "▸1:40", "Release to seek to 1:40  esc cancel"},
+		{"follows the pointer while held", "/b", []Event{{Kind: Press, X: 16, Y: 3}, {Kind: Drag, X: 23, Y: 3}}, [2]int{23, 3}, "▸6:15", "Release to start Delta at 6:15  esc cancel"},
+		{"leaving the column hides it", "/b", []Event{{Kind: Press, X: 16, Y: 3}, {Kind: Drag, X: 24, Y: 3}}, [2]int{-1, -1}, "", "Release here to cancel"},
+		{"leaving the row hides it", "/b", []Event{{Kind: Press, X: 16, Y: 3}, {Kind: Drag, X: 16, Y: 2}}, [2]int{-1, -1}, "", "Release here to cancel"},
+		{"leaving the block hides it", "/b", []Event{{Kind: Press, X: 16, Y: 3}, {Kind: Drag, X: 79, Y: 3}}, [2]int{-1, -1}, "", "Release here to cancel"},
+		{"release clears it", "/b", []Event{{Kind: Press, X: 16, Y: 3}, {Kind: Release, X: 16, Y: 3}}, [2]int{-1, -1}, "", ""},
+		{"escape clears it", "/b", []Event{{Kind: Press, X: 16, Y: 3}, {Kind: Rune, Rune: keyEscape}}, [2]int{-1, -1}, "", ""},
+		{"press outside the column shows none", "/b", []Event{{Kind: Press, X: 30, Y: 3}}, [2]int{-1, -1}, "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			table := newTable()
+			table.Playing = tt.playing
+			for _, e := range tt.events {
+				table.Frame()
+				table.Handle(e)
+			}
+			frame := table.Frame()
+			at, label, footer := marker(frame)
+			if tt.footer == "" && strings.HasPrefix(footer, "Release") {
+				t.Errorf("footer still says %q", footer)
+			}
+			if at != tt.at || label != tt.label || tt.footer != "" && footer != tt.footer {
+				t.Errorf("marker %v %q footer %q, want %v %q %q", at, label, footer, tt.at, tt.label, tt.footer)
+			}
+			if at[1] >= 0 && frame[at[1]][at[0]].fg != white {
+				t.Errorf("marker is %06x, want white", frame[at[1]][at[0]].fg)
+			}
+		})
+	}
+}
+
+func TestTableAimKeepsDropHover(t *testing.T) {
+	table := newTable()
+	table.Show("Set")
+	table.Frame()
+	table.Handle(Event{Kind: Press, X: 16, Y: 3})
+	table.Hover(4)
+	frame := table.Frame()
+	if frame[4][40].bg != dropping {
+		t.Errorf("row under the drop is %06x, want %06x", frame[4][40].bg, dropping)
+	}
+	if frame[3][16].ch != '│' {
+		t.Errorf("marker gone after a drop hover: %q", frame[3][16].ch)
+	}
+	table.Hover(-1)
+	if pick := table.Handle(Event{Kind: Release, X: 16, Y: 3}).Pick; pick.Path != "/a" {
+		t.Errorf("release after the hover cleared = %+v, want /a", pick)
 	}
 }
 
@@ -347,5 +441,93 @@ func TestTableNewPlaylist(t *testing.T) {
 	}
 	if action.New != "NYE b" || table.sort != ByBPM {
 		t.Errorf("new = %q", action.New)
+	}
+}
+
+func TestTableSearchFolds(t *testing.T) {
+	entries := []library.Entry{
+		{ID: "composed", Path: "/1", Title: "Élan", Artist: "Nightwish"},
+		{ID: "decomposed", Path: "/2", Title: "E\u0301lan", Artist: "Cover"},
+		{ID: "fullwidth", Path: "/3", Title: "Ｅｌａｎ", Artist: "Wide"},
+		{ID: "ligature", Path: "/4", Title: "Set the ﬁre", Artist: "Hot"},
+		{ID: "sharp", Path: "/5", Title: "Straße", Artist: "Kraftwerk"},
+		{ID: "plain", Path: "/6", Title: "Other", Artist: "Someone"},
+	}
+	tests := []struct {
+		query string
+		want  []string
+	}{
+		{"elan", []string{"composed", "decomposed", "fullwidth"}},
+		{"ÉLAN", []string{"composed", "decomposed", "fullwidth"}},
+		{"E\u0301LAN", []string{"composed", "decomposed", "fullwidth"}},
+		{"fire", []string{"ligature"}},
+		{"ﬁre", []string{"ligature"}},
+		{"strasse", []string{"sharp"}},
+		{"STRASSE", []string{"sharp"}},
+		{"kraftwerk strasse", []string{"sharp"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.query, func(t *testing.T) {
+			tab := &Table{Width: 80, Height: 20}
+			tab.Load([]library.Playlist{{Name: "All", Entries: entries}})
+			tab.search(tt.query)
+			var got []string
+			for _, r := range tab.shown {
+				got = append(got, r.ID)
+			}
+			slices.Sort(got)
+			want := slices.Sorted(slices.Values(tt.want))
+			if strings.Join(got, ",") != strings.Join(want, ",") {
+				t.Errorf("search %q: got %v, want %v", tt.query, got, want)
+			}
+		})
+	}
+}
+
+func TestTableGoToPlaying(t *testing.T) {
+	// ! By BPM the tracks are b d a c, and three rows fit.
+	for _, tt := range []struct {
+		name, playing, filter  string
+		cursor, offset         int
+		wantCursor, wantOffset int
+		notice                 string
+	}{
+		{"off screen below", "/c", "", 0, 0, 3, 1, ""},
+		{"off screen above", "/b", "", 3, 1, 0, 0, ""},
+		{"already visible", "/a", "", 0, 0, 2, 0, ""},
+		{"filtered out", "/c", "a 128", 1, 0, 1, 0, "The playing track isn't in this view"},
+		{"not in any list", "/elsewhere", "", 1, 0, 1, 0, "The playing track isn't in this view"},
+		{"nothing playing", "", "", 1, 0, 1, 0, "Nothing is playing"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			table := newTable()
+			table.Height, table.Playing = 6, tt.playing
+			if tt.filter != "" {
+				table.search(tt.filter)
+			}
+			table.cursor, table.offset = tt.cursor, tt.offset
+			table.Frame()
+			table.Handle(keys("g")[0])
+			table.Frame()
+			if table.cursor != tt.wantCursor || table.offset != tt.wantOffset || table.Notice != tt.notice {
+				t.Errorf("cursor %d offset %d notice %q, want %d %d %q", table.cursor, table.offset, table.Notice, tt.wantCursor, tt.wantOffset, tt.notice)
+			}
+		})
+	}
+}
+
+func TestTableGoToPlayingCenters(t *testing.T) {
+	entries := make([]library.Entry, 30)
+	for i := range entries {
+		id := fmt.Sprint(i)
+		entries[i] = library.Entry{ID: id, Path: "/" + id, BPM: float64(100 + i)}
+	}
+	table := &Table{Width: 80, Height: 10, Playing: "/20"}
+	table.Load([]library.Playlist{{Name: "All", Entries: entries}})
+	table.Frame()
+	table.Handle(keys("g")[0])
+	table.Frame()
+	if table.cursor != 20 || table.offset != 20-table.rows()/2 {
+		t.Errorf("cursor %d offset %d, want 20 %d", table.cursor, table.offset, 20-table.rows()/2)
 	}
 }

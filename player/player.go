@@ -336,9 +336,11 @@ type command struct {
 	From   resume
 	Seek   *float64
 	Toggle bool
-	Skip   bool
-	Show   string
-	Play   bool
+	// ! Playing asks for a state, playing or paused, rather than a change, so two callers cannot undo each other.
+	Playing *bool
+	Skip    bool
+	Show    string
+	Play    bool
 }
 
 func (s *session) clearMessage() {
@@ -362,9 +364,14 @@ func (s *session) apply(ctx context.Context, c command) error {
 			s.resume.paused = !s.resume.paused
 			s.model.Paused = s.resume.paused
 		}
+	case s.player == nil && c.Playing != nil:
+		if s.model.Loading {
+			s.resume.paused = !*c.Playing
+			s.model.Paused = s.resume.paused
+		}
 	case c.Seek != nil:
-		return s.player.Seek(min(*c.Seek, s.player.Duration()))
-	case c.Toggle:
+		return s.model.Seek(min(*c.Seek, s.player.Duration()))
+	case c.Toggle, c.Playing != nil && *c.Playing != s.player.Playing():
 		return s.player.Toggle()
 	}
 	return nil

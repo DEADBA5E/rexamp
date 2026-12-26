@@ -55,6 +55,19 @@ local function open_beside(block, playlist)
   if problem then rex.log("warn", "wave: opening a playlist: " .. tostring(problem)) end
 end
 
+local function open_player(block, path)
+  local wide = (block.cache.width or 0) >= 130
+  local _, problem = rex.call("session.new_split", {
+    session_id = session_of(block),
+    anchor_id = block.id,
+    direction = wide and "horizontal" or "vertical",
+    side = "before",
+    focus = false,
+    layout = { block = { flavor = "noah.wave.player", options = { path = path } } },
+  })
+  if problem then rex.log("warn", "wave: opening a player: " .. tostring(problem)) end
+end
+
 local function receive(line)
   local message = rex.json.decode(line)
   local block = blocks[message.block]
@@ -66,6 +79,7 @@ local function receive(line)
   end
   -- ! Rex refuses API calls while it reads a process, so this waits for a callback of the block.
   if message.split then block:after(0.01, function() open_beside(block, message.split) end) end
+  if message.player then block:after(0.01, function() open_player(block, message.player) end) end
   if message.height then block.cache.rows = {} end
   for y, runs in pairs(message.rows or {}) do
     local spans = {}
@@ -204,7 +218,7 @@ for _, key in ipairs({ "left", "right" }) do
   bind(player, key, { key = key })
   bind(player, "shift+" .. key, { key = key, shift = true })
 end
-for _, key in ipairs({ "up", "down", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "+", "=", "-", "[", "]", "n", "p", "s", "e", "q" }) do bind(player, key, { key = key }) end
+for _, key in ipairs({ "up", "down", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "+", "=", "-", "[", "]", "b", "n", "p", "s", "e", "q" }) do bind(player, key, { key = key }) end
 bind(player, "space", { key = " " })
 bind(player, "shift+s", { key = "S" })
 bind(player, "ctrl+z", { key = "\26" })
@@ -303,6 +317,20 @@ player.methods.toggle = {
   description = "Plays or pauses.",
   run = function(self)
     send(self, { toggle = true })
+    return {}
+  end,
+}
+player.methods.play = {
+  description = "Plays, and does nothing if it is already playing.",
+  run = function(self)
+    send(self, { playing = true })
+    return {}
+  end,
+}
+player.methods.pause = {
+  description = "Pauses, and does nothing if it is already paused.",
+  run = function(self)
+    send(self, { playing = false })
     return {}
   end,
 }
