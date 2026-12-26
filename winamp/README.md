@@ -1,0 +1,54 @@
+# winamp
+
+A music player in the style of Winamp 2 that runs as blocks in the Rex terminal. It has the clock and spectrum, the ten-band equalizer and the playlist.
+
+It is drawn from scratch and has no code or artwork from Winamp. It is not affiliated with Winamp's owners.
+
+## Use it
+
+In this folder, build it with Go, install `ffmpeg`, and add the plugin to Rex once:
+
+```sh
+go build -o winamp .
+ln -s "$PWD/rex/winamp.lua" ~/.config/rex/winamp.lua
+echo 'rex.plugin({ name = "winamp", module = "winamp" })' >> ~/.config/rex/init.lua
+rex config reload
+```
+
+Then, in a Rex terminal, open a file, a folder or an `.m3u` playlist in a new tab:
+
+```sh
+./winamp open ~/Music
+```
+
+`./winamp open` without a path opens the playlist from last time. [docs/keys.md](docs/keys.md) lists every key.
+
+For some music to try it with, [The WIRED CD](https://archive.org/details/The_WIRED_CD_Rip_Sample_Mash_Share-2769) has 16 tracks under Creative Commons licences.
+
+## How it works
+
+1. **Blocks.** `rex/winamp.lua` gives Rex three blocks: `noah.winamp.main`, `noah.winamp.equalizer` and `noah.winamp.playlist`. They all show the same player, so open any of them, in any layout.
+2. **Helper.** The blocks talk to one background program, `winamp serve`, which holds the playlist, draws the blocks and plays the sound. The music stops when the last block closes.
+3. **Audio.** `ffmpeg` decodes each track, so any format it knows will play. The equalizer is ten peaking filters, and changes are heard within about 0.15 seconds.
+4. **Settings.** The playlist, volume and equalizer are saved in `rexwinamp/winamp.json` in your user settings folder. Your music files are never changed.
+
+Every block has the methods `open`, `add`, `play`, `pause`, `stop`, `next`, `previous`, `seek`, `volume`, `key` and `status`:
+
+```sh
+rex block call -b BLOCK open '{"path":"/music/album","paused":true}'
+```
+
+## Limits
+
+- No skins, plugins, streams or media library.
+- A whole track is decoded before it plays, which takes a moment and about 10 MB of memory per minute.
+- Text that takes two columns per character, such as Japanese, shows as `?`.
+- Tested on Rex `1.1.0-preview.4`, whose Lua plugin API is not documented yet.
+
+## Development
+
+```sh
+gofmt -l . && go vet ./... && go test ./...
+go build -o winamp .
+pkill -f 'winamp serve'    # then press a key in a block to load the new build
+```
