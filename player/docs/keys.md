@@ -9,6 +9,7 @@
 | Scroll, Up / Down, + / - | Zoom |
 | 0-9 | Jump to 0-90% |
 | [ / ] | Previous / next cue |
+| b | Go back to where you were before seeking, while `↺ b 1:23` shows for 5 s after a seek. Again returns |
 | n / p | Next / previous track of the playlist it was started from, or file in the folder |
 | Space, or click Play / Pause | Pause or play, also while a track is loading |
 | Click ◀◀ / ▶▶ | Previous / next track |

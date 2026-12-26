@@ -370,7 +370,7 @@ func (s *session) apply(ctx context.Context, c command) error {
 			s.model.Paused = s.resume.paused
 		}
 	case c.Seek != nil:
-		return s.player.Seek(min(*c.Seek, s.player.Duration()))
+		return s.model.Seek(min(*c.Seek, s.player.Duration()))
 	case c.Toggle, c.Playing != nil && *c.Playing != s.player.Playing():
 		return s.player.Toggle()
 	}
