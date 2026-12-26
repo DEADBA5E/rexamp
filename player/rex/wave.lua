@@ -304,6 +304,20 @@ player.methods.toggle = {
     return {}
   end,
 }
+player.methods.play = {
+  description = "Plays, and does nothing if it is already playing.",
+  run = function(self)
+    send(self, { playing = true })
+    return {}
+  end,
+}
+player.methods.pause = {
+  description = "Pauses, and does nothing if it is already paused.",
+  run = function(self)
+    send(self, { playing = false })
+    return {}
+  end,
+}
 player.methods.status = {
   description = "Returns the file, position and whether it is playing.",
   run = function(self)

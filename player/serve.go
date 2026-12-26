@@ -40,6 +40,7 @@ type hostMessage struct {
 	Queue    library.Queue `json:"queue"`
 	Seek     *float64      `json:"seek"`
 	Toggle   bool          `json:"toggle"`
+	Playing  *bool         `json:"playing"`
 }
 
 type status struct {
@@ -110,8 +111,8 @@ func (b *block) receive(m hostMessage) {
 	if len(m.Size) == 2 {
 		deliver(b.done, b.sizes, size{m.Size[0], m.Size[1]})
 	}
-	if m.Open != "" || m.Seek != nil || m.Toggle {
-		deliver(b.done, b.commands, command{Open: m.Open, Queue: m.Queue, From: resume{at: m.At, paused: m.Paused}, Seek: m.Seek, Toggle: m.Toggle})
+	if m.Open != "" || m.Seek != nil || m.Toggle || m.Playing != nil {
+		deliver(b.done, b.commands, command{Open: m.Open, Queue: m.Queue, From: resume{at: m.At, paused: m.Paused}, Seek: m.Seek, Toggle: m.Toggle, Playing: m.Playing})
 	}
 	if kind, ok := mouseKinds[m.Mouse]; ok {
 		deliver(b.done, b.events, ui.Event{Kind: kind, Shift: m.Shift, X: m.X, Y: m.Y})
