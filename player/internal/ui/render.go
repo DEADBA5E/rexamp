@@ -194,10 +194,13 @@ func (m *Model) footer(row []cell, pos, total float64) {
 		now = "loading"
 	}
 	put(row, x, now, white)
-	end := clock(total)
-	help := "space  ←/→ 5s  ⇧ 30s  0-9  [ ] cue  b back  n/p track  s star  S best  e archive  ^z undo  scroll zoom  q"
+	end, mark := clock(total), ""
+	if m.Shuffle {
+		mark = "⤨ "
+	}
+	help := "space  ←/→ 5s  ⇧ 30s  0-9  [ ] cue  b back  n/p track  r shuffle  s star  S best  e archive  ^z undo  scroll zoom  q"
 	back := clock(m.back)
-	if room := len(row) - x - textWidth(now) - textWidth(end) - 4; m.Notice != "" {
+	if room := len(row) - x - textWidth(now) - textWidth(end) - textWidth(mark) - 4; m.Notice != "" {
 		put(row, x+textWidth(now)+2, fit(m.Notice, room), white)
 	} else if m.canGoBack() && room >= len(back)+4 {
 		// ! The hint reads "↺ b 1:23": press b to go back to 1:23.
@@ -208,6 +211,7 @@ func (m *Model) footer(row []cell, pos, total float64) {
 	} else if at := (len(row) - textWidth(help)) / 2; at > x+textWidth(now)+2 {
 		put(row, at, help, faint)
 	}
+	put(row, len(row)-textWidth(end)-textWidth(mark), mark, white)
 	put(row, len(row)-textWidth(end), end, gray)
 }
 

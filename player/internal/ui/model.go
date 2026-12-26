@@ -23,6 +23,7 @@ type Model struct {
 	Message   string
 	Notice    string
 	Playlist  string
+	Shuffle   bool
 	// ! Loading and Paused describe a track that has no Transport yet.
 	Loading, Paused bool
 	Width, Height   int

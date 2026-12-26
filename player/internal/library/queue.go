@@ -21,30 +21,46 @@ type Queue struct {
 // ! tracks the view it was started from doesn't show.
 // ! The path is empty at either end.
 func (q Queue) Step(ctx context.Context, current string, direction int) (string, Queue, error) {
-	db, err := cdb.OpenQuick(ctx, q.Library)
-	if err != nil {
-		return "", q, fmt.Errorf("opening library: %w", err)
-	}
-	defer db.Close()
-	queries := cdb.New(db)
-	archived, err := members(ctx, queries, ArchiveName)
-	if err != nil {
-		return "", q, err
-	}
-	ids, paths, err := q.tracks(ctx, queries)
+	paths, shown, err := q.Listed(ctx)
 	if err != nil {
 		return "", q, err
 	}
 	for i := q.after(paths, current, direction); i >= 0 && i < len(paths); i += direction {
-		if !q.View.Shows(archived[ids[i]]) {
-			continue
-		}
-		if info, err := os.Stat(paths[i]); err == nil && !info.IsDir() {
+		if shown[i] && Playable(paths[i]) {
 			q.Number = i + 1
 			return paths[i], q, nil
 		}
 	}
 	return "", q, nil
+}
+
+// ! Listed has the tracks of the playlist as it is saved now, and whether the view it was started from shows each.
+func (q Queue) Listed(ctx context.Context) (paths []string, shown []bool, err error) {
+	db, err := cdb.OpenQuick(ctx, q.Library)
+	if err != nil {
+		return nil, nil, fmt.Errorf("opening library: %w", err)
+	}
+	defer db.Close()
+	queries := cdb.New(db)
+	archived, err := members(ctx, queries, ArchiveName)
+	if err != nil {
+		return nil, nil, err
+	}
+	ids, paths, err := q.tracks(ctx, queries)
+	if err != nil {
+		return nil, nil, err
+	}
+	shown = make([]bool, len(ids))
+	for i, id := range ids {
+		shown[i] = q.View.Shows(archived[id])
+	}
+	return paths, shown, nil
+}
+
+// ! Playable is false for a missing file.
+func Playable(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
 }
 
 // ! tracks has the same order as the list the track was started from.

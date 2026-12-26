@@ -41,6 +41,7 @@ type hostMessage struct {
 	Seek     *float64      `json:"seek"`
 	Toggle   bool          `json:"toggle"`
 	Playing  *bool         `json:"playing"`
+	Shuffle  *bool         `json:"shuffle"`
 }
 
 type status struct {
@@ -50,6 +51,7 @@ type status struct {
 	Position float64       `json:"position"`
 	Playing  bool          `json:"playing"`
 	Queue    library.Queue `json:"queue"`
+	Shuffle  bool          `json:"shuffle"`
 	Folded   string        `json:"folded"`
 }
 
@@ -112,8 +114,8 @@ func (b *block) receive(m hostMessage) {
 	if len(m.Size) == 2 {
 		deliver(b.done, b.sizes, size{m.Size[0], m.Size[1]})
 	}
-	if m.Open != "" || m.Seek != nil || m.Toggle || m.Playing != nil {
-		deliver(b.done, b.commands, command{Open: m.Open, Queue: m.Queue, From: resume{at: m.At, paused: m.Paused}, Seek: m.Seek, Toggle: m.Toggle, Playing: m.Playing})
+	if m.Open != "" || m.Seek != nil || m.Toggle || m.Playing != nil || m.Shuffle != nil {
+		deliver(b.done, b.commands, command{Open: m.Open, Queue: m.Queue, From: resume{at: m.At, paused: m.Paused}, Seek: m.Seek, Toggle: m.Toggle, Playing: m.Playing, Shuffle: m.Shuffle})
 	}
 	if kind, ok := mouseKinds[m.Mouse]; ok {
 		deliver(b.done, b.events, ui.Event{Kind: kind, Shift: m.Shift, X: m.X, Y: m.Y})
@@ -126,7 +128,7 @@ func (b *block) receive(m hostMessage) {
 }
 
 func (b *block) Show(s *session) error {
-	now := status{Path: s.path, Title: s.model.Track.Title, Queue: s.queue, Playing: s.model.Playing()}
+	now := status{Path: s.path, Title: s.model.Track.Title, Queue: s.queue, Shuffle: s.shuffle.on, Playing: s.model.Playing()}
 	if s.player != nil {
 		now.Position = math.Floor(s.player.Position())
 	} else {
