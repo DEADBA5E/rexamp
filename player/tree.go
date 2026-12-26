@@ -50,14 +50,16 @@ func (h *host) decided(path, playlist string) *block {
 }
 
 type treeBrowser struct {
-	host   *host
-	block  *block
-	tree   *ui.Tree
-	path   string
-	loaded os.FileInfo
+	host  *host
+	block *block
+	tree  *ui.Tree
+	path  string
+	file  libraryFile
 	// ! wanted is the playlist the list block was last asked for, and seen the one it last showed.
 	wanted, seen string
 	asked        time.Time
+	// ! kept says the cursor came from before a restart, so it stays put for the playlist the list block shows then.
+	kept bool
 }
 
 func (b *treeBrowser) refresh(ctx context.Context) error {
@@ -76,12 +78,12 @@ func (b *treeBrowser) refresh(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("opening library: %w", err)
 	}
-	if b.loaded == nil || !os.SameFile(info, b.loaded) || !info.ModTime().Equal(b.loaded.ModTime()) {
+	if b.file.due(info, b.host.own(b.path, info), time.Now()) {
 		lists, err := library.List(ctx, b.path)
 		if err != nil {
 			return err
 		}
-		b.loaded = info
+		b.file.load(info)
 		b.tree.Load(lists)
 	}
 	b.follow()
@@ -91,6 +93,10 @@ func (b *treeBrowser) refresh(ctx context.Context) error {
 // ! follow selects what the list block shows, but not while that block still catches up with this one.
 func (b *treeBrowser) follow() {
 	list, shows := b.host.list(b.path)
+	if b.kept && list != nil {
+		b.kept, b.seen = false, shows.list
+		return
+	}
 	if list == nil || shows.list == b.wanted && b.wanted != "" {
 		b.wanted, b.seen = "", shows.list
 		return
@@ -115,6 +121,7 @@ func (b *treeBrowser) handle(ctx context.Context, e ui.Event) (quit bool, err er
 		if err != nil {
 			return false, err
 		}
+		b.host.wrote(b.path)
 		b.tree.Notice = undone.String()
 	case action.Key != 0:
 		player := b.host.player()
@@ -143,18 +150,24 @@ func (b *treeBrowser) handle(ctx context.Context, e ui.Event) (quit bool, err er
 	return false, nil
 }
 
-func (h *host) browseTree(ctx context.Context, bl *block, dbPath, folded string) error {
+func (h *host) browseTree(ctx context.Context, bl *block, dbPath, folded, view string) error {
 	b := &treeBrowser{host: h, block: bl, tree: &ui.Tree{}, path: dbPath}
 	b.tree.Fold(folded)
 	tick := time.NewTicker(time.Second / 4)
 	defer tick.Stop()
+	last, ok := restored[ui.TreeView](view)
+	b.kept = ok
 	failed := b.refresh(ctx)
+	if ok {
+		b.tree.Restore(last)
+	}
 	for {
 		if failed != nil && !errors.Is(failed, context.Canceled) {
 			b.tree.Message = failed.Error()
 			failed = nil
 		}
-		if err := bl.paint(b.tree.Frame(), status{Path: b.path, Title: "Sets - " + filepath.Base(b.path), Folded: b.tree.Folded()}); err != nil {
+		frame := b.tree.Frame()
+		if err := bl.paint(frame, status{Path: b.path, Title: "Sets - " + filepath.Base(b.path), Folded: b.tree.Folded(), View: saved(b.tree.Saved())}); err != nil {
 			return err
 		}
 		select {
