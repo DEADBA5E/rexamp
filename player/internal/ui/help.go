@@ -11,6 +11,9 @@ import (
 type help struct {
 	note    string
 	actions []string
+	// ! spelled holds, for an action that packs several keys, the actions it stands for in the open help, such as
+	// ! "(b)pm" for each sort key, with the key in parentheses.
+	spelled map[string][]string
 }
 
 const (
@@ -41,12 +44,25 @@ func (h help) short(width int) []string {
 	return append(line, helpMore)
 }
 
+// ! openItems is the note and every action as the open help shows them, with packed actions spelled out.
+func (h help) openItems() []string {
+	var items []string
+	for _, item := range h.items() {
+		if spelled, ok := h.spelled[item]; ok {
+			items = append(items, spelled...)
+		} else {
+			items = append(items, item)
+		}
+	}
+	return items
+}
+
 // ! full wraps the note and every action in rows of at most width cells, breaking only between actions.
 func (h help) full(width int) [][]string {
 	var lines [][]string
 	var line []string
 	used := 0
-	for _, item := range slices.Concat(h.items(), []string{helpLess}) {
+	for _, item := range append(h.openItems(), helpLess) {
 		if len(line) > 0 && used+len(helpGap)+runes(item) > width {
 			lines, line, used = append(lines, line), nil, 0
 		}
@@ -89,9 +105,13 @@ func (h help) put(row []cell, x int, line []string, first bool) {
 			put(row, x, helpGap, faint)
 			x += len(helpGap)
 		}
-		if first && i == 0 && h.note != "" && item == h.note {
+		switch r := []rune(item); {
+		case first && i == 0 && h.note != "" && item == h.note:
 			put(row, x, item, white)
-		} else {
+		case len(r) > 3 && r[0] == '(' && r[2] == ')':
+			put(row, x, item, faint)
+			put(row, x+1, string(r[1]), white)
+		default:
 			putKeys(row, x, item, faint)
 		}
 		x += runes(item)

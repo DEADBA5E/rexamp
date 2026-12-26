@@ -43,7 +43,7 @@ func TestHelpShortEndsWithMore(t *testing.T) {
 
 func TestHelpFullWrapsWholeActions(t *testing.T) {
 	h := (&Table{}).help()
-	for _, width := range []int{20, 33, 60, 200} {
+	for _, width := range []int{20, 33, 60, 260} {
 		lines := h.full(width)
 		var all []string
 		for _, line := range lines {
@@ -52,11 +52,11 @@ func TestHelpFullWrapsWholeActions(t *testing.T) {
 			}
 			all = append(all, line...)
 		}
-		if want := append(slices.Clone(h.actions), helpLess); !slices.Equal(all, want) {
+		if want := append(h.openItems(), helpLess); !slices.Equal(all, want) {
 			t.Errorf("width %d: %q, want every action %q", width, all, want)
 		}
-		if width == 200 && len(lines) != 1 {
-			t.Errorf("width 200 takes %d rows", len(lines))
+		if width == 260 && len(lines) != 1 {
+			t.Errorf("width 260 takes %d rows", len(lines))
 		}
 	}
 }
@@ -93,7 +93,7 @@ func TestTableHelpOpens(t *testing.T) {
 		t.Errorf("rows = %d, want %d", got, closed+1-len(full))
 	}
 	f := tb.Frame()
-	if got := items(f[tb.Height-len(full):]...); !slices.Equal(got, append(slices.Clone(tb.help().actions), helpLess)) {
+	if got := items(f[tb.Height-len(full):]...); !slices.Equal(got, append(tb.help().openItems(), helpLess)) {
 		t.Errorf("open help shows %q", got)
 	}
 	if at := tb.cursor - tb.offset; at < 0 || at >= tb.rows() {
@@ -241,5 +241,21 @@ func TestBrowserHelp(t *testing.T) {
 	b.Handle(Event{Kind: Rune, Rune: keyEscape})
 	if b.helpOpen {
 		t.Errorf("Escape left the help open")
+	}
+}
+
+func TestHelpSpellsSortKeys(t *testing.T) {
+	h := help{actions: []string{"↵ play", "b k t a d o sort", "q quit"}, spelled: map[string][]string{"b k t a d o sort": {"(b)pm", "(k)ey"}}}
+	if got := strings.Join(h.short(80), "|"); !strings.Contains(got, "b k t a d o sort") {
+		t.Errorf("closed help %q, want the packed sort keys", got)
+	}
+	full := h.full(80)
+	if got := strings.Join(full[0], "|"); got != "↵ play|(b)pm|(k)ey|q quit|? less" {
+		t.Errorf("open help %q, want the sort keys spelled out", got)
+	}
+	row := make([]cell, 20)
+	h.put(row, 0, []string{"(b)pm"}, false)
+	if row[0].fg != faint || row[1].ch != 'b' || row[1].fg != white || row[2].fg != faint {
+		t.Errorf("(b)pm drawn %q %06x %06x %06x, want only b in white", string([]rune{row[0].ch, row[1].ch, row[2].ch}), row[0].fg, row[1].fg, row[2].fg)
 	}
 }
