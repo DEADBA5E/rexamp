@@ -92,7 +92,7 @@ func TestStarredOrArchived(t *testing.T) {
 		t.Fatal("track is gone")
 		return
 	}
-	_, _, fresh := state()
+	undo := func(Entry) error { _, err := Undo(t.Context(), path); return err }
 	steps := []struct {
 		name              string
 		do                func(Entry) error
@@ -101,8 +101,10 @@ func TestStarredOrArchived(t *testing.T) {
 		{"star", func(e Entry) error { return SetStarred(t.Context(), path, []Entry{e}, true) }, true, false},
 		{"archive takes the star", func(e Entry) error { return SetArchived(t.Context(), path, []Entry{e}, true) }, false, true},
 		{"star restores", func(e Entry) error { return SetStarred(t.Context(), path, []Entry{e}, true) }, true, false},
-		{"undo everything", func(Entry) error { return Restore(t.Context(), path, []Entry{fresh}) }, false, false},
-		{"redo a star", func(e Entry) error { e.Starred = true; return Restore(t.Context(), path, []Entry{e}) }, true, false},
+		{"undo", undo, false, true},
+		{"undo again", undo, true, false},
+		{"undo everything", undo, false, false},
+		{"nothing left to undo", undo, false, false},
 	}
 	for _, s := range steps {
 		_, _, e := state()

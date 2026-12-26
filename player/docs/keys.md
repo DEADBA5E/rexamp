@@ -13,7 +13,9 @@
 | Space, or click Play / Pause | Pause or play, also while a track is loading |
 | Click ◀◀ / ▶▶ | Previous / next track |
 | s | Star the playing track and go to the next one, or remove its star |
+| Shift+S | The same for `Best`, which also stars it |
 | e | Archive the playing track and go to the next one, or restore it if it is archived |
+| Ctrl+Z | Undo the last change to the library |
 | q | Quit |
 
 ## Library
@@ -31,7 +33,7 @@
 
 ## Sets
 
-The sets block lists the folders and playlists of a library, and `Archive`, which has every archived track. The columns count the tracks left to star or archive, the starred and the archived ones. `✓` means none are left. A folder counts a track once, even if several of its sets have it.
+The sets block lists the folders and playlists of a library, with `Starred`, `Best` and `Archive`, which has every archived track. The columns count the tracks left to star or archive, the starred and the archived ones. `✓` means none are left. A folder counts a track once, even if several of its sets have it.
 
 The block remembers which folders are closed until you close the block itself.
 
@@ -41,20 +43,21 @@ The block remembers which folders are closed until you close the block itself.
 | Enter | Play its first track that is neither starred nor archived |
 | . | Go to the next playlist with tracks left and play it. Also works in the library |
 | Left / Right, click a folder | Close or open a folder |
-| s, e, Space, n, p | Star, archive, pause, next and previous, for the playing track |
+| s, Shift+S, e, Space, n, p | Star, best, archive, pause, next and previous, for the playing track |
+| Ctrl+Z | Undo the last change to the library |
 
-It controls the library block used last. A block that shows `Starred` or `Archive` is left alone while there is another one. Playlists in folders have no tab in the library, except the open one.
+It controls the library block used last. A block that shows `Starred`, `Best` or `Archive` is left alone while there is another one. Playlists in folders have no tab in the library, except the open one.
 
 ## Stars
 
 | Key | Action |
 | --- | --- |
 | s | Star the selected or marked tracks, or remove their stars if all have one |
-| u | Undo |
+| Shift+S | Add them to `Best` and star them, or take them out of `Best` if all are in it |
 
 Starring one track moves on to the next. If it is playing, so does the player, which stays paused if it was paused.
 
-Starred tracks stay in their lists with a ★. They are also in a playlist called `Starred`, which you can reorder. Archiving a track removes its star, and starring an archived track restores it.
+Starred tracks stay in their lists with a ★. They are also in a playlist called `Starred`, which you can reorder. The best ones have ★★ and are in `Best` too. A track you take out of `Best` keeps its star, and removing the star takes it out of both. Archiving a track does that too, and starring an archived track restores it.
 
 ## Archive
 
@@ -64,9 +67,14 @@ Archive the tracks you don't want. They disappear from every list, and playback 
 | --- | --- |
 | e | Archive the selected or marked tracks, or restore them if they are archived |
 | Shift+E | Show only archived tracks, then everything, then hide them again |
-| u | Undo |
 
 Tracks stay in their playlists while archived, and no file is deleted. Tabs show how many are hidden. The archive is a playlist called `Archive` in the `.cdb` library, so other tools can read it.
+
+## Undo
+
+Ctrl+Z, or `u` in the library, takes back the last star, best, archive or playlist change, from whichever block you made it in. Press it again to go further back. It also works after a restart, because every change is saved in the library's CDB activity history.
+
+It stops with a message if another program changed that playlist since. New playlists can't be undone.
 
 ## Playlists
 
@@ -84,7 +92,6 @@ Drag tracks from one library block to another to add them. Between blocks side b
 | x, Shift+click | Mark several tracks to drag, move or copy together |
 | y, then v | Copy, then paste into any playlist |
 | Backspace | Remove from the playlist |
-| u | Undo changes made in this block |
 
 When a track ends, the player goes on to the next one, in the playlist's saved order even if the block is sorted by something else. Reordering while it plays counts. It stops after the last track, and skips missing files. Tracks started from All follow their folder instead.
 

@@ -59,6 +59,9 @@ func TestStarMovesOn(t *testing.T) {
 		at      string
 	}{
 		{"playing track", "a.flac", "s", 1, "tb"},
+		{"best", "a.flac", "S", 1, "tb"},
+		{"best after a star", "a.flac", "skS", 2, "tb"},
+		{"undo", "a.flac", "s\x1a", 1, "tb"},
 		{"another track", "b.flac", "s", 0, "tb"},
 		{"nothing playing", "", "s", 0, "tb"},
 		{"removing the star", "a.flac", "sks", 1, "ta"},
