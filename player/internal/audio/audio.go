@@ -20,20 +20,55 @@ const (
 	byteRate   = SampleRate * frameBytes
 )
 
+// ! Decode reads ffmpeg's output in chunks and joins them into a slice of the exact length, since growing one buffer
+// ! leaves up to twice the samples' size held for as long as the track plays.
 func Decode(ctx context.Context, path string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-i", path,
 		"-map", "0:a:0", "-f", "s16le", "-ac", "2", "-ar", fmt.Sprint(SampleRate), "-")
-	pcm, err := cmd.Output()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.StdoutPipe()
 	if err != nil {
-		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-			return nil, fmt.Errorf("decoding audio: %s", strings.TrimSpace(string(exit.Stderr)))
+		return nil, fmt.Errorf("decoding audio: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("decoding audio: %w", err)
+	}
+	chunks, size, readErr := readChunks(out)
+	if err := cmd.Wait(); err != nil {
+		if _, ok := errors.AsType[*exec.ExitError](err); ok {
+			return nil, fmt.Errorf("decoding audio: %s", strings.TrimSpace(stderr.String()))
 		}
 		return nil, fmt.Errorf("decoding audio: %w", err)
 	}
-	if len(pcm) < frameBytes {
+	if readErr != nil {
+		return nil, fmt.Errorf("decoding audio: %w", readErr)
+	}
+	if size < frameBytes {
 		return nil, errors.New("decoding audio: file has no sound")
 	}
+	pcm := make([]byte, 0, size)
+	for _, c := range chunks {
+		pcm = append(pcm, c...)
+	}
 	return pcm, nil
+}
+
+// ! readChunks reads r to its end in 4 MiB chunks, the last one cut to what it holds.
+func readChunks(r io.Reader) (chunks [][]byte, size int, err error) {
+	for {
+		c := make([]byte, 4<<20)
+		n, err := io.ReadFull(r, c)
+		if n > 0 {
+			chunks, size = append(chunks, c[:n]), size+n
+		}
+		switch {
+		case err == io.EOF, err == io.ErrUnexpectedEOF:
+			return chunks, size, nil
+		case err != nil:
+			return chunks, size, err
+		}
+	}
 }
 
 type source struct {

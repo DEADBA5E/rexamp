@@ -18,9 +18,15 @@ local function themed(color)
   return light[color] and { light = light[color], dark = color } or color
 end
 
+-- ! kept counts the entries of styles. A playing wave sends new shades all the time, so styles starts over once it
+-- ! holds a few thousand rather than grow for as long as Rex runs.
+local kept = 0
+
 local function style(foreground, background, reverse)
   local key = foreground .. "|" .. background .. "|" .. tostring(reverse)
   if not styles[key] then
+    if kept >= 4096 then styles, kept = {}, 0 end
+    kept = kept + 1
     styles[key] = rex.tui.style({
       fg = themed(foreground),
       bg = themed(background),

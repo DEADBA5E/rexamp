@@ -87,13 +87,25 @@ func List(ctx context.Context, dbPath string) ([]Playlist, error) {
 		lists = append(lists, Playlist{ID: p.Uuid, Catalog: p.CatalogUuid, Name: p.Name, Folder: p.folder})
 	}
 	seen := map[string]bool{}
+	// ! A track has a row per playlist that holds it, and its overview is decoded once for all of them.
+	type decoded struct {
+		analysis string
+		duration float64
+	}
+	waveOf := map[decoded]*wave.Wave{}
 	for _, r := range rows {
 		if r.FilePath == nil {
 			continue
 		}
 		e := newEntry(dbPath, r)
 		marked.mark(&e)
-		e.Overview = wave.FromPWV6(overviews[deref(r.AnalysisUuid)], e.Duration)
+		key := decoded{deref(r.AnalysisUuid), e.Duration}
+		w, ok := waveOf[key]
+		if !ok {
+			w = wave.FromPWV6(overviews[key.analysis], e.Duration)
+			waveOf[key] = w
+		}
+		e.Overview = w
 		if !seen[e.ID] {
 			seen[e.ID] = true
 			lists[0].Entries = append(lists[0].Entries, e)
