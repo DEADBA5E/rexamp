@@ -71,6 +71,7 @@ type Browser struct {
 	cursor, offset        int
 	filter                string
 	filtering             bool
+	helpOpen              bool
 }
 
 func (b *Browser) Show(dir, selected string) error {
@@ -97,7 +98,18 @@ func (b *Browser) visible() []Entry {
 	return out
 }
 
-func (b *Browser) rows() int { return max(1, b.Height-2) }
+func (b *Browser) rows() int { return max(1, b.Height-1-b.footer().rows()) }
+
+// ! browserHelp lists the actions of the file browser.
+var browserHelp = help{actions: []string{"↵ open", "← up", "/ find", "q quit"}}
+
+func (b *Browser) footer() footer {
+	text, tint := b.Message, red
+	if text == "" && (b.filtering || b.filter != "") {
+		text, tint = "/"+b.filter, white
+	}
+	return newFooter(browserHelp, b.Width, b.Height-2, b.helpOpen, text, tint)
+}
 
 func (b *Browser) move(delta int) {
 	b.cursor = max(0, min(b.cursor+delta, len(b.visible())-1))
@@ -152,6 +164,10 @@ func (b *Browser) key(r rune) (open string, quit bool, err error) {
 		return "", false, b.parent()
 	case r == '/':
 		b.filtering, b.filter, b.cursor = true, "", 0
+	case r == '?':
+		b.helpOpen = !b.helpOpen
+	case r == keyEscape:
+		b.helpOpen = false
 	case r == 'q':
 		return "", true, nil
 	}
@@ -201,13 +217,6 @@ func (b *Browser) Frame() Frame {
 			}
 		}
 	}
-	footer, tint := "↵ open  ← up  / find  q", faint
-	switch {
-	case b.Message != "":
-		footer, tint = b.Message, red
-	case b.filtering || b.filter != "":
-		footer, tint = "/"+b.filter, white
-	}
-	put(rows[b.Height-1], 0, footer, tint)
+	b.footer().draw(rows)
 	return rows
 }

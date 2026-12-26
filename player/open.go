@@ -35,9 +35,10 @@ func blockNode(kind, label string, options map[string]string) node {
 	return node{Block: &flavor{Flavor: "noah.wave." + kind, Label: label, Options: options}}
 }
 
-// windowFor describes the window to open for path: a .cdb gets the library and sets blocks,
-// an audio file gets the player, with the library and sets beside it when a library holds it.
-func windowFor(path string) (map[string]any, error) {
+// windowFor describes the window to open for path: a .cdb gets the library and sets blocks, with an empty
+// player beside them when withPlayer is set. An audio file gets the player, with the library and sets beside it
+// when a library holds it.
+func windowFor(path string, withPlayer bool) (map[string]any, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, fmt.Errorf("opening %s: %w", path, err)
@@ -47,12 +48,11 @@ func windowFor(path string) (map[string]any, error) {
 	}
 	label := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	if strings.EqualFold(filepath.Ext(path), ".cdb") {
-		libraryNode := blockNode("library", "library", map[string]string{"path": path})
-		tree := blockNode("tree", "sets", map[string]string{"path": path})
-		return map[string]any{
-			"window_label": label,
-			"layout":       node{Split: &split{Direction: "horizontal", Ratio: 0.62, Before: libraryNode, After: tree}},
-		}, nil
+		if withPlayer {
+			player := blockNode("player", "player", map[string]string{})
+			return map[string]any{"window_label": label, "layout": playerBeside(player, path)}, nil
+		}
+		return map[string]any{"window_label": label, "layout": libraryLayout(path)}, nil
 	}
 	player := blockNode("player", "player", map[string]string{"path": path})
 	dbPath := library.Find(path)
@@ -63,17 +63,24 @@ func windowFor(path string) (map[string]any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolving library path: %w", err)
 	}
+	return map[string]any{"window_label": label, "layout": playerBeside(player, dbPath)}, nil
+}
+
+func libraryLayout(dbPath string) node {
 	libraryNode := blockNode("library", "library", map[string]string{"path": dbPath})
 	tree := blockNode("tree", "sets", map[string]string{"path": dbPath})
-	return map[string]any{
-		"window_label": label,
-		"layout": node{Split: &split{Direction: "horizontal", Ratio: 0.62, Before: player,
-			After: node{Split: &split{Direction: "vertical", Ratio: 0.5, Before: libraryNode, After: tree}}}},
-	}, nil
+	return node{Split: &split{Direction: "horizontal", Ratio: 0.62, Before: libraryNode, After: tree}}
+}
+
+func playerBeside(player node, dbPath string) node {
+	libraryNode := blockNode("library", "library", map[string]string{"path": dbPath})
+	tree := blockNode("tree", "sets", map[string]string{"path": dbPath})
+	return node{Split: &split{Direction: "horizontal", Ratio: 0.62, Before: player,
+		After: node{Split: &split{Direction: "vertical", Ratio: 0.5, Before: libraryNode, After: tree}}}}
 }
 
 // openTab opens a file's blocks in a new tab of the Rex session this runs in.
-func openTab(ctx context.Context, path string) error {
+func openTab(ctx context.Context, path string, withPlayer bool) error {
 	session := os.Getenv("REX_BLOCK")
 	if session == "" {
 		return errors.New("run this in a Rex terminal")
@@ -82,7 +89,7 @@ func openTab(ctx context.Context, path string) error {
 	if err != nil {
 		return fmt.Errorf("resolving path: %w", err)
 	}
-	window, err := windowFor(path)
+	window, err := windowFor(path, withPlayer)
 	if err != nil {
 		return err
 	}

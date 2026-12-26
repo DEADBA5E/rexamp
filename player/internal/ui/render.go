@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"math/bits"
 	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 
 	"rex-wave/internal/wave"
 )
@@ -27,6 +30,8 @@ var phraseColors = map[string]color{
 	"up": 0x9b59d0, "down": 0xa0703c, "outro": 0x5f7f95,
 }
 
+// ! cell is one terminal column. A wide character fills its cell and the next, a continuation cell whose ch is 0
+// ! and which output skips.
 type cell struct {
 	ch      rune
 	fg, bg  color
@@ -35,7 +40,12 @@ type cell struct {
 
 type layout struct {
 	cues, main, mainRows, phrases, overview, overviewRows, footer int
+	help                                                          [][]string
+	helpTop                                                       int
 }
+
+// ! minWave is the rows the wave keeps when the open help takes the space below it.
+const minWave = 2
 
 func (m *Model) layout() layout {
 	l := layout{cues: -1, phrases: -1, overview: -1, footer: m.Height - 1}
@@ -53,9 +63,28 @@ func (m *Model) layout() layout {
 		bottom--
 		l.phrases = bottom
 	}
+	l.helpTop = l.footer
+	// ! The open help sits above the bottom row and pushes the overview and phrases up, if the wave keeps minWave rows.
+	if full := m.openHelp(); len(full) <= bottom-top-minWave {
+		l.help, l.helpTop = full, l.footer-len(full)
+		bottom -= len(full)
+		if l.overview >= 0 {
+			l.overview -= len(full)
+		}
+		if l.phrases >= 0 {
+			l.phrases -= len(full)
+		}
+	}
 	l.main = top
 	l.mainRows = max(0, bottom-top) &^ 1
 	return l
+}
+
+func (m *Model) openHelp() [][]string {
+	if !m.HelpOpen {
+		return nil
+	}
+	return playerHelp.full(m.Width)
 }
 
 func (m *Model) Render() []string { return m.Frame().Lines() }
@@ -70,7 +99,10 @@ func (m *Model) Frame() Frame {
 	start, perColumn := m.window()
 
 	m.header(rows[0])
-	m.footer(rows[l.footer], pos, total)
+	m.footer(rows[l.footer], pos, total, l.help == nil)
+	for i, line := range l.help {
+		playerHelp.put(rows[l.helpTop+i], 0, line, i == 0)
+	}
 	if perColumn == 0 {
 		return rows
 	}
@@ -127,10 +159,10 @@ func (m *Model) header(row []cell) {
 	put(row, 0, title, white)
 	if m.Playlist != "" {
 		// ! A long playlist name gives way to the title.
-		room := max(12, len(row)-len([]rune(title))-len([]rune(info))-6)
+		room := max(12, len(row)-textWidth(title)-textWidth(info)-6)
 		info = strings.TrimSpace(fit(m.Playlist, room) + "  " + info)
 	}
-	if n := len([]rune(info)); n > 0 && n+2 < len(row) {
+	if n := textWidth(info); n > 0 && n+2 < len(row) {
 		put(row, len(row)-n-2, "  "+info, gray)
 	}
 }
@@ -158,7 +190,7 @@ func (m *Model) Button(e Event) (key rune, ok bool) {
 	}
 	x := 0
 	for _, b := range m.buttons() {
-		width := len([]rune(b.label))
+		width := textWidth(b.label)
 		if e.X >= x && e.X < x+width {
 			return b.key, true
 		}
@@ -167,7 +199,12 @@ func (m *Model) Button(e Event) (key rune, ok bool) {
 	return 0, false
 }
 
-func (m *Model) footer(row []cell, pos, total float64) {
+// ! playerHelp lists the actions of the player block.
+var playerHelp = help{actions: []string{"space pause", "←/→ 5s", "⇧ 30s", "0-9 jump", "[ ] cue", "b back", "n/p track", "r shuffle", "s star", "S best",
+	"e archive", "^z undo", "scroll zoom", "q quit"}}
+
+// ! footer draws the buttons, the time and the length, with the notice, or else the closed help centered, between them.
+func (m *Model) footer(row []cell, pos, total float64, short bool) {
 	if m.Message != "" {
 		put(row, 0, m.Message, red)
 		return
@@ -183,21 +220,31 @@ func (m *Model) footer(row []cell, pos, total float64) {
 		} else {
 			put(row, x, b.label, gray)
 		}
-		x += len([]rune(b.label)) + buttonGap
+		x += textWidth(b.label) + buttonGap
 	}
 	now := clock(pos)
 	if m.Loading && m.Transport == nil {
 		now = "loading"
 	}
 	put(row, x, now, white)
-	end := clock(total)
-	help := "space  ←/→ 5s  ⇧ 30s  0-9  [ ] cue  n/p track  s star  S best  e archive  ^z undo  scroll zoom  q"
-	if room := len(row) - x - len(now) - len(end) - 4; m.Notice != "" {
-		put(row, x+len(now)+2, fit(m.Notice, room), white)
-	} else if at := (len(row) - len([]rune(help))) / 2; at > x+len(now)+2 {
-		put(row, at, help, faint)
+	end, mark := clock(total), ""
+	if m.Shuffle {
+		mark = "⤨ "
 	}
-	put(row, len(row)-len(end), end, gray)
+	from := x + textWidth(now) + 2
+	back := clock(m.back)
+	if room := len(row) - from - textWidth(end) - textWidth(mark) - 2; m.Notice != "" {
+		put(row, from, fit(m.Notice, room), white)
+	} else if m.canGoBack() && room >= len(back)+4 {
+		// ! The hint reads "↺ b 1:23": press b to go back to 1:23.
+		put(row, from, "↺", gray)
+		put(row, from+2, "b", white)
+		put(row, from+4, back, gray)
+	} else if line := playerHelp.short(room); short && lineWidth(line) <= room {
+		playerHelp.put(row, max(from, (len(row)-lineWidth(line))/2), line, true)
+	}
+	put(row, len(row)-textWidth(end)-textWidth(mark), mark, white)
+	put(row, len(row)-textWidth(end), end, gray)
 }
 
 // ! sub is how many samples a cell holds across and down, one per eighth of a block character.
@@ -533,21 +580,63 @@ func (m *Model) phraseRow(row []cell, column func(float64) int) {
 		for x := from; x < to; x++ {
 			row[x] = m.edge(x, cell{ch: ' ', bg: c})
 		}
-		if len(name)+2 <= to-from {
-			for i, r := range name {
-				row[from+1+i] = cell{ch: r, fg: white, bg: c}
+		if n := textWidth(name); n+2 <= to-from {
+			put(row, from+1, name, white)
+			for x := from + 1; x <= from+n; x++ {
+				row[x].bg = c
 			}
 		}
 	}
 }
 
+// ! put draws text from column x, cutting it at the row's edges. Text is put in NFC first, and a zero-width rune
+// ! still left is dropped. A wide rune takes its cell and a continuation cell; one that would have no room for its
+// ! continuation is drawn as a space.
 func put(row []cell, x int, text string, fg color) {
-	for _, r := range text {
+	at := func(x int, c cell) {
 		if x >= 0 && x < len(row) {
-			row[x] = cell{ch: r, fg: fg}
+			row[x] = c
 		}
-		x++
 	}
+	for _, r := range norm.NFC.String(text) {
+		switch runeWidth(r) {
+		case 0:
+		case 1:
+			at(x, cell{ch: r, fg: fg})
+			x++
+		case 2:
+			if x < 0 || x+1 >= len(row) {
+				at(x, cell{ch: ' ', fg: fg})
+				at(x+1, cell{ch: ' ', fg: fg})
+			} else {
+				at(x, cell{ch: r, fg: fg})
+				at(x+1, cell{fg: fg})
+			}
+			x += 2
+		}
+	}
+}
+
+// ! shown returns the rune cell x prints, or false for a continuation cell that its wide rune covers. A wide rune
+// ! or a continuation cell that has lost its partner to a later write prints a space, and so does a zero-width
+// ! rune, so a row prints exactly one column per cell.
+func shown(row []cell, x int) (rune, bool) {
+	c := row[x]
+	switch {
+	case c.ch == 0:
+		if x > 0 && row[x-1].ch != 0 && runeWidth(row[x-1].ch) == 2 {
+			return 0, false
+		}
+		return ' ', true
+	case runeWidth(c.ch) == 2:
+		if x+1 < len(row) && row[x+1].ch == 0 {
+			return c.ch, true
+		}
+		return ' ', true
+	case runeWidth(c.ch) == 0:
+		return ' ', true
+	}
+	return c.ch, true
 }
 
 func clock(seconds float64) string {
@@ -575,8 +664,15 @@ func (rows Frame) Runs(y int) []Run {
 	for from := 0; from < len(row); {
 		to, first := from, row[from]
 		var text strings.Builder
-		for ; to < len(row) && row[to].fg == first.fg && row[to].bg == first.bg && row[to].reverse == first.reverse; to++ {
-			text.WriteRune(row[to].ch)
+		for ; to < len(row); to++ {
+			r, ok := shown(row, to)
+			if !ok {
+				continue // a continuation cell goes with its wide rune
+			}
+			if c := row[to]; c.fg != first.fg || c.bg != first.bg || c.reverse != first.reverse {
+				break
+			}
+			text.WriteRune(r)
 		}
 		runs = append(runs, Run{Text: text.String(), Foreground: first.fg.hex(), Background: first.bg.hex(), Reverse: first.reverse})
 		from = to
@@ -589,7 +685,11 @@ func (rows Frame) Lines() []string {
 	for y, row := range rows {
 		var b strings.Builder
 		last := cell{}
-		for _, c := range row {
+		for x, c := range row {
+			r, ok := shown(row, x)
+			if !ok {
+				continue
+			}
 			if c.fg != last.fg || c.bg != last.bg || c.reverse != last.reverse {
 				b.WriteString("\x1b[0")
 				if c.reverse {
@@ -604,10 +704,35 @@ func (rows Frame) Lines() []string {
 				b.WriteByte('m')
 				last = c
 			}
-			b.WriteRune(c.ch)
+			b.WriteRune(r)
 		}
 		b.WriteString("\x1b[0m")
 		out[y] = b.String()
 	}
 	return out
+}
+
+// ! putKeys draws a help line of actions separated by two spaces, such as "↵ play  b k t sort  q", with each
+// ! action's keys in white and its label in the given color. An action's first word is its key, and single characters after it are keys too.
+func putKeys(row []cell, x int, text string, label color) {
+	for i, action := range strings.Split(text, "  ") {
+		if i > 0 {
+			put(row, x, "  ", label)
+			x += 2
+		}
+		key := true
+		for j, word := range strings.Split(action, " ") {
+			if j > 0 {
+				key = key && utf8.RuneCountInString(word) == 1
+				put(row, x, " ", label)
+				x++
+			}
+			fg := label
+			if key {
+				fg = white
+			}
+			put(row, x, word, fg)
+			x += utf8.RuneCountInString(word)
+		}
+	}
 }

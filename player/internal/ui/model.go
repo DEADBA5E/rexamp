@@ -2,6 +2,7 @@ package ui
 
 import (
 	"math"
+	"time"
 
 	"rex-wave/internal/library"
 )
@@ -22,17 +23,28 @@ type Model struct {
 	Message   string
 	Notice    string
 	Playlist  string
+	Shuffle   bool
 	// ! Loading and Paused describe a track that has no Transport yet.
 	Loading, Paused bool
-	Width, Height   int
-	zoom            int
-	dragging        bool
-	dragStart       float64
-	dragOverview    bool
-	gains           map[float64]float64
-	mainRead        reading
-	overviewRead    reading
+	// ! HelpOpen shows every action below the wave. It outlives the track, so the player carries it to the next.
+	HelpOpen      bool
+	Width, Height int
+	zoom          int
+	dragging      bool
+	dragStart     float64
+	dragOverview  bool
+	gains         map[float64]float64
+	mainRead      reading
+	overviewRead  reading
+	// ! back is where playback was before the seeks of the last backWindow, which b returns to until backUntil.
+	back      float64
+	backUntil time.Time
+	// ! now tells the time, or time.Now when it is nil.
+	now func() time.Time
 }
+
+// ! backWindow is how long after a seek, or after b, b goes back.
+const backWindow = 5 * time.Second
 
 // ! Playing is also true for a track that will play as soon as it has loaded.
 func (m *Model) Playing() bool {
@@ -81,11 +93,44 @@ func (m *Model) zoomBy(delta int) {
 	m.zoom = next
 }
 
+// ! Seek moves playback the way a seek by hand does, so b can take it back.
+func (m *Model) Seek(seconds float64) error { return m.seek(seconds) }
+
+// ! seek keeps the position from before the first seek of a run, so b goes back past all of them.
 func (m *Model) seek(seconds float64) error {
 	if m.Transport == nil {
 		return nil
 	}
+	if !m.canGoBack() {
+		m.back = m.position()
+	}
+	m.backUntil = m.time().Add(backWindow)
+	return m.jump(seconds)
+}
+
+func (m *Model) jump(seconds float64) error {
 	return m.Transport.Seek(min(max(0, seconds), m.duration()))
+}
+
+func (m *Model) time() time.Time {
+	if m.now == nil {
+		return time.Now()
+	}
+	return m.now()
+}
+
+func (m *Model) canGoBack() bool {
+	return m.Transport != nil && m.time().Before(m.backUntil)
+}
+
+// ! goBack swaps the playback position with the back point, so pressing b again returns.
+func (m *Model) goBack() error {
+	if !m.canGoBack() {
+		return nil
+	}
+	to := m.back
+	m.back, m.backUntil = m.position(), m.time().Add(backWindow)
+	return m.jump(to)
 }
 
 func (m *Model) nextCue(direction int) error {
@@ -123,7 +168,7 @@ func (m *Model) Handle(e Event) (quit bool, err error) {
 		m.zoomBy(-1)
 	case Press:
 		l := m.layout()
-		if e.Y <= 0 || e.Y >= l.footer {
+		if e.Y <= 0 || e.Y >= l.helpTop {
 			return false, nil
 		}
 		m.dragOverview = e.Y >= l.overview && e.Y < l.overview+l.overviewRows
@@ -160,10 +205,16 @@ func (m *Model) key(r rune) (quit bool, err error) {
 		m.zoomBy(1)
 	case r == '-':
 		m.zoomBy(-1)
+	case r == '?':
+		m.HelpOpen = !m.HelpOpen
+	case r == keyEscape:
+		m.HelpOpen = false
 	case r == '[':
 		return false, m.nextCue(-1)
 	case r == ']':
 		return false, m.nextCue(1)
+	case r == 'b':
+		return false, m.goBack()
 	}
 	return false, nil
 }

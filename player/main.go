@@ -16,9 +16,10 @@ func main() {
 	volume := flag.Float64("volume", 1, "playback volume from 0 to 1")
 	dbPath := flag.String("db", "", "CDB library (default: the nearest *.cdb above the file)")
 	paused := flag.Bool("paused", false, "start with playback paused")
+	withPlayer := flag.Bool("player", false, "with open: add a player beside a library")
 	inprocess := flag.Bool("inprocess", false, "with serve, play in this process instead of the shared audio process")
 	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), "usage: wave [-volume 0.5] [-db library.cdb] [-paused] FILE\n       wave browse [FOLDER]\n       wave open FILE|LIBRARY.cdb  (open a new Rex tab)\n       wave serve  (run by the Rex block)\n       wave audio  (plays for wave serve, which starts it)")
+		fmt.Fprintln(flag.CommandLine.Output(), "usage: wave [-volume 0.5] [-db library.cdb] [-paused] FILE\n       wave browse [FOLDER]\n       wave [-player] open FILE|LIBRARY.cdb  (open a new Rex tab)\n       wave serve  (run by the Rex block)\n       wave audio  (plays for wave serve, which starts it)")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -34,7 +35,7 @@ func main() {
 	case "browse":
 		err = browse(ctx, flag.Arg(1))
 	case "open":
-		err = openTab(ctx, flag.Arg(1))
+		err = openTab(ctx, flag.Arg(1), *withPlayer)
 	case "serve":
 		stop()
 		var audio backend = newInProcess(*volume)
