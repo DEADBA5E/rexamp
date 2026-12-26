@@ -6,6 +6,7 @@ local helper, starting, partial = nil, false, ""
 -- ! while one that ran a while and was stopped, as for a rebuild, always comes back.
 local restarts = 0
 local revive
+local watcher, watch
 
 -- ! The helper draws for a dark theme, and sends the wave's colors for both as "#dark|#light". These are the
 -- ! light theme's versions of the other colors it sends.
@@ -88,6 +89,7 @@ local function receive(line)
   if message.closed then
     blocks[message.block] = nil
     block:close()
+    watch()
     return
   end
   -- ! Rex refuses API calls while it reads a process, so this waits for a callback of the block.
@@ -175,9 +177,48 @@ local function send(block, message)
   end
 end
 
+-- ! Closing a tab keeps its blocks running, in no window, for as long as the close can be undone.
+-- ! The helper hears which blocks are in no window, so that it pauses them and plays elsewhere.
+-- ! revive leaves out hidden blocks, so one that shows again with an error is revived then.
+-- ! Rex refuses API calls while it reads a process, so this runs only in callbacks of a block.
+local function reconcile()
+  local ids = {}
+  for id in pairs(blocks) do ids[#ids + 1] = id end
+  if #ids == 0 then return end
+  local found = rex.call("target.resolve", { kinds = { "block" }, queries = ids })
+  local shown
+  for _, result in ipairs(found and found.results or {}) do
+    local block = blocks[result.query]
+    local hidden = not (result.status == "resolved" and result.target.window_id)
+    if block and hidden ~= (block.cache.hidden or false) then
+      block.cache.hidden = hidden
+      if not block.cache.error then
+        send(block, { hidden = hidden })
+      elseif not hidden then
+        shown = true
+      end
+    end
+  end
+  if shown then revive() end
+end
+
+-- ! One block at a time carries the timer that calls reconcile.
+watch = function()
+  if watcher and blocks[watcher.id] == watcher then return end
+  local _, block = next(blocks)
+  watcher = block
+  if not block then return end
+  block:after(2, function()
+    if watcher ~= block then return end
+    watcher = nil
+    reconcile()
+    watch()
+  end)
+end
+
 revive = function()
   for _, block in pairs(blocks) do
-    if block.cache.error then
+    if block.cache.error and not block.cache.hidden then
       block.cache.error = nil
       send(block, block.cache.library and { start = true, library = block.state.library or "", playlist = block.state.playlist, tree = block.cache.tree, folded = block.state.folded, view = block.state.view } or { start = true })
       if block.cache.width then send(block, { size = { block.cache.width, block.cache.height } }) end
@@ -211,6 +252,7 @@ local function close(self)
   blocks[self.id] = nil
   local _, problem = rex.call("session.list", {})
   if problem then return end
+  watch()
   send(self, { close = true })
 end
 
@@ -221,6 +263,7 @@ local player = rex.block_type({
   options = { path = "string?" },
   create = function(self)
     blocks[self.id] = self
+    watch()
     self.cache.rows = {}
     if self.state.path then
       send(self, { start = true, open = self.state.path, queue = self.state.queue, at = self.state.position or 0, paused = true, view = self.state.view, shuffle = self.state.shuffle })
@@ -234,10 +277,12 @@ local player = rex.block_type({
   close = close,
 })
 
-local function bind(kind, name, message)
+-- ! fresh is for keys that can play, which need the hidden players first.
+local function bind(kind, name, message, fresh)
   kind.keys[name] = function(self)
     restarts = 0
     revive()
+    if fresh then reconcile() end
     send(self, message)
   end
 end
@@ -308,7 +353,10 @@ local function neighbour(self, event)
 end
 
 local function library_mouse(self, event)
-  if event.kind == "press" then self.cache.around = nil end
+  if event.kind == "press" then
+    self.cache.around = nil
+    reconcile()
+  end
   mouse(self, event)
   if event.kind ~= "move" and event.kind ~= "release" then return end
   local target, y = neighbour(self, event)
@@ -385,6 +433,7 @@ local library = rex.block_type({
   repeats = { "up", "down", "shift+up", "shift+down" },
   create = function(self)
     blocks[self.id] = self
+    watch()
     self.cache.rows, self.cache.library = {}, true
     send(self, {
       start = true,
@@ -406,6 +455,7 @@ local tree = rex.block_type({
   repeats = { "up", "down" },
   create = function(self)
     blocks[self.id] = self
+    watch()
     self.cache.rows, self.cache.library, self.cache.tree = {}, true, true
     send(self, { start = true, library = self.state.library or self.options.path or "", tree = true, folded = self.state.folded, view = self.state.view })
   end,
@@ -414,7 +464,7 @@ local tree = rex.block_type({
 })
 tree.on.mouse = mouse
 for _, key in ipairs({ "left", "right", "up", "down" }) do bind(tree, key, { key = key }) end
-for name, key in pairs({ enter = "\r", space = " " }) do bind(tree, name, { key = key }) end
+for name, key in pairs({ enter = "\r", space = " " }) do bind(tree, name, { key = key }, true) end
 for _, key in ipairs({ "s", "e", "n", "p", ".", "q" }) do bind(tree, key, { key = key }) end
 bind(tree, "shift+s", { key = "S" })
 bind(tree, "ctrl+z", { key = "\26" })
@@ -423,7 +473,7 @@ bind(tree, "escape", { key = "\27" })
 for _, key in ipairs({ "left", "right", "up", "down" }) do bind(library, key, { key = key }) end
 for _, key in ipairs({ "up", "down" }) do bind(library, "shift+" .. key, { key = key, shift = true }) end
 for name, key in pairs({ enter = "\r", tab = "\t", backspace = "\127", escape = "\27", space = " " }) do
-  bind(library, name, { key = key })
+  bind(library, name, { key = key }, name == "enter" or name == "space")
 end
 bind(library, "ctrl+z", { key = "\26" })
 -- ! Lua blocks have no catch-all key handler, so searching binds each character.

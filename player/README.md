@@ -39,7 +39,7 @@ rex block new noah.wave.tree '{"path":"/music/library.cdb"}'
 ```
 
 1. **Blocks.** `rex/wave.lua` tells Rex about the three blocks. All of them talk to one background program, `wave serve`, which draws them. It starts `wave audio`, which plays the sound and keeps playing for a few seconds when `wave serve` stops, so a restarted `wave serve` takes the music over without a gap. `wave -inprocess serve` plays in `wave serve` itself.
-2. **Media keys.** On macOS, `wave audio` takes the play, pause, next and previous keys, headphone buttons and the Now Playing controls, and shows the track in Now Playing. They drive the player used last. Elsewhere there is no such integration.
+2. **Media keys.** On macOS, `wave audio` takes the play, pause, next and previous keys, headphone buttons and the Now Playing controls, and shows the track in Now Playing. They drive the visible player used last. Elsewhere there is no such integration.
 3. **Audio.** `ffmpeg` decodes the file, so any format it knows will play.
 4. **Waveform.** If a `.cdb` library above the file lists it, the waveform, beats, cues and phrases come from there. Otherwise the waveform is computed from the audio, and a track with no beat grid has its beats found in the audio while it plays.
 5. **Library.** The library block lists a `.cdb` file's tracks and sorts them by BPM or key. Drag tracks between blocks to build a playlist. Changes are saved straight away.

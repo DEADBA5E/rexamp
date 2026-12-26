@@ -28,6 +28,13 @@ type received struct {
 	Rows map[string][][]any `json:"rows"`
 }
 
+func testPlayer(id string, used int) *block {
+	return &block{
+		id: id, session: newSession("", nil, ""), used: used, done: make(chan struct{}),
+		inbox: make(chan hostMessage, 8), commands: make(chan command, 8),
+	}
+}
+
 func TestServe(t *testing.T) {
 	tests := []struct {
 		name, input, want string
@@ -85,6 +92,67 @@ func TestServe(t *testing.T) {
 				t.Errorf("height = %d, closed = %v, text = %q", height, closed, text)
 			}
 		})
+	}
+}
+
+func TestHiddenPlayers(t *testing.T) {
+	yes, no := true, false
+	hide := func(id string) hostMessage { return hostMessage{Block: id, Hidden: &yes} }
+	show := func(id string) hostMessage { return hostMessage{Block: id, Hidden: &no} }
+	tests := []struct {
+		name     string
+		messages []hostMessage
+		want     string
+	}{
+		{"nothing hidden", nil, "a"},
+		{"the player used last takes over", []hostMessage{hide("a")}, "b"},
+		{"another player hidden", []hostMessage{hide("c")}, "a"},
+		{"every player hidden", []hostMessage{hide("a"), hide("b"), hide("c")}, ""},
+		{"showing it again leaves the one that took over", []hostMessage{hide("a"), show("a")}, "b"},
+		{"a player shown again is eligible", []hostMessage{hide("a"), hide("b"), hide("c"), show("c")}, "c"},
+		{"input to a hidden player", []hostMessage{hide("a"), {Block: "a", Key: " "}, {Block: "a", Mouse: "press"}}, "b"},
+		{"opening a track in a hidden player", []hostMessage{hide("a"), {Block: "a", Open: "/a.flac"}}, "b"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a, b, c := testPlayer("a", 3), testPlayer("b", 2), testPlayer("c", 1)
+			h := &host{audio: newInProcess(1), blocks: map[string]*block{"a": a, "b": b, "c": c}, active: a}
+			for _, m := range tt.messages {
+				h.receive(t.Context(), m)
+			}
+			got := ""
+			if p := h.player(); p != nil {
+				got = p.id
+				if p.hidden {
+					t.Errorf("the active player %s is hidden", got)
+				}
+			}
+			if got != tt.want {
+				t.Errorf("active player = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestHiddenPlayerPauses(t *testing.T) {
+	yes, no := true, false
+	b := testPlayer("a", 0)
+	b.receive(hostMessage{Block: "a", Hidden: &yes})
+	b.receive(hostMessage{Block: "a", Hidden: &no})
+	if len(b.commands) != 1 {
+		t.Fatalf("got %d commands, want a pause on hiding and nothing on showing", len(b.commands))
+	}
+	c := <-b.commands
+	if !c.Pause {
+		t.Fatalf("command = %+v, want a pause", c)
+	}
+	s := b.session
+	s.model.Loading = true
+	if err := s.apply(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	if s.model.Playing() || !s.resume.paused {
+		t.Errorf("a track still loading would play: playing = %v, paused = %v", s.model.Playing(), s.resume.paused)
 	}
 }
 
