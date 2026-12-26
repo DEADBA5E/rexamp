@@ -202,7 +202,11 @@ func (s *session) stepFolder(ctx context.Context, direction int) error {
 }
 
 func (s *session) library() string {
-	db := cmp.Or(s.dbPath, s.queue.Library, library.Find(s.path))
+	// ! Find globs every folder above the track, so it runs only when no library is given.
+	db := cmp.Or(s.dbPath, s.queue.Library)
+	if db == "" {
+		db = library.Find(s.path)
+	}
 	if abs, err := filepath.Abs(db); db != "" && err == nil {
 		return abs
 	}
