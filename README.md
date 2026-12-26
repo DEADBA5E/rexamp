@@ -11,7 +11,7 @@ Music apps that run as blocks in the [Rex](https://www.superlogical.com/rex) ter
 
 ### rekordbox
 
-![The rekordbox library browser beside the player in Rex](rekordbox/docs/screenshot.png)
+![rekordbox's sets, player and two playlist browsers in Rex](rekordbox/docs/screenshot.png)
 
 ### winamp
 
