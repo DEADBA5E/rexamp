@@ -83,7 +83,7 @@ func TestStarMovesOn(t *testing.T) {
 				INSERT INTO catalog_playlist_tracks (catalog_uuid, playlist_uuid, catalog_track_uuid, position) VALUES ('c', 'p', 'a', 1), ('c', 'p', 'b', 2), ('c', 'p', 'd', 3);`); err != nil {
 				t.Fatal(err)
 			}
-			player := &block{id: "player", session: newSession("", nil), commands: make(chan command, 4)}
+			player := &block{id: "player", session: newSession("", nil, ""), commands: make(chan command, 4)}
 			if tt.playing != "" {
 				player.session.playing.Store(filepath.Join(filepath.Dir(path), tt.playing))
 			}

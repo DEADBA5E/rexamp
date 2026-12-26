@@ -7,14 +7,17 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+
+	"rex-wave/internal/audiod"
 )
 
 func main() {
 	volume := flag.Float64("volume", 1, "playback volume from 0 to 1")
 	dbPath := flag.String("db", "", "CDB library (default: the nearest *.cdb above the file)")
 	paused := flag.Bool("paused", false, "start with playback paused")
+	inprocess := flag.Bool("inprocess", false, "with serve, play in this process instead of the shared audio process")
 	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), "usage: wave [-volume 0.5] [-db library.cdb] [-paused] FILE\n       wave browse [FOLDER]\n       wave open FILE|LIBRARY.cdb  (open a new Rex tab)\n       wave serve  (run by the Rex block)")
+		fmt.Fprintln(flag.CommandLine.Output(), "usage: wave [-volume 0.5] [-db library.cdb] [-paused] FILE\n       wave browse [FOLDER]\n       wave open FILE|LIBRARY.cdb  (open a new Rex tab)\n       wave serve  (run by the Rex block)\n       wave audio  (plays for wave serve, which starts it)")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -33,7 +36,15 @@ func main() {
 		err = openTab(ctx, flag.Arg(1))
 	case "serve":
 		stop()
-		err = serve(context.Background(), os.Stdin, os.Stdout, *dbPath, *volume)
+		var audio backend = newInProcess(*volume)
+		if !*inprocess {
+			audio, err = newShared(*volume)
+		}
+		if err == nil {
+			err = serve(context.Background(), os.Stdin, os.Stdout, *dbPath, audio)
+		}
+	case "audio":
+		err = audiod.Run(ctx)
 	default:
 		err = play(ctx, mode, *dbPath, *volume, *paused)
 	}

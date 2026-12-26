@@ -15,7 +15,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"rex-wave/internal/audio"
 	"rex-wave/internal/control"
 	"rex-wave/internal/library"
 	"rex-wave/internal/ui"
@@ -172,7 +171,7 @@ func (b *block) paint(frame ui.Frame, now status) error {
 
 type host struct {
 	dbPath string
-	output func() (*audio.Output, error)
+	audio  backend
 	send   func(blockMessage) error
 	wait   sync.WaitGroup
 
@@ -218,8 +217,8 @@ func (h *host) start(ctx context.Context, m hostMessage) *block {
 	}
 	run := func() error { return h.browse(ctx, b, *m.Library, m.Playlist) }
 	if m.Library == nil {
-		b.session = newSession(h.dbPath, h.output)
-		run = func() error { return h.play(ctx, b) }
+		b.session = newSession(h.dbPath, h.audio, id)
+		run = func() error { return h.play(ctx, server, b) }
 	}
 	if m.Tree {
 		run = func() error { return h.browseTree(ctx, b, *m.Library, m.Folded) }
@@ -250,10 +249,13 @@ func (h *host) start(ctx context.Context, m hostMessage) *block {
 	return b
 }
 
-func (h *host) play(ctx context.Context, b *block) error {
+// ! play stops the audio when its block closes, and leaves it playing when the helper does, for the next helper.
+func (h *host) play(ctx, server context.Context, b *block) error {
 	err := b.session.run(ctx, b, nil, time.Second/20)
-	if b.session.player != nil {
-		b.session.player.Pause()
+	if server.Err() != nil {
+		h.audio.Detach(b.id)
+	} else {
+		h.audio.Close(b.id)
 	}
 	return err
 }
@@ -285,7 +287,7 @@ func (h *host) fromBrowser(path string) string {
 	return path
 }
 
-func serve(ctx context.Context, in io.Reader, out io.Writer, dbPath string, volume float64) error {
+func serve(ctx context.Context, in io.Reader, out io.Writer, dbPath string, audio backend) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	encoder := json.NewEncoder(out)
@@ -293,7 +295,7 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, dbPath string, volu
 	var writing sync.Mutex
 	h := &host{
 		dbPath: dbPath,
-		output: openOutput(volume),
+		audio:  audio,
 		blocks: map[string]*block{},
 		send: func(m blockMessage) error {
 			writing.Lock()
