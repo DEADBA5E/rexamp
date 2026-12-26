@@ -50,11 +50,11 @@ func (h *host) decided(path, playlist string) *block {
 }
 
 type treeBrowser struct {
-	host   *host
-	block  *block
-	tree   *ui.Tree
-	path   string
-	loaded os.FileInfo
+	host  *host
+	block *block
+	tree  *ui.Tree
+	path  string
+	file  libraryFile
 	// ! wanted is the playlist the list block was last asked for, and seen the one it last showed.
 	wanted, seen string
 	asked        time.Time
@@ -78,12 +78,12 @@ func (b *treeBrowser) refresh(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("opening library: %w", err)
 	}
-	if b.loaded == nil || !os.SameFile(info, b.loaded) || !info.ModTime().Equal(b.loaded.ModTime()) {
+	if b.file.due(info, b.host.own(b.path, info), time.Now()) {
 		lists, err := library.List(ctx, b.path)
 		if err != nil {
 			return err
 		}
-		b.loaded = info
+		b.file.load(info)
 		b.tree.Load(lists)
 	}
 	b.follow()
@@ -121,6 +121,7 @@ func (b *treeBrowser) handle(ctx context.Context, e ui.Event) (quit bool, err er
 		if err != nil {
 			return false, err
 		}
+		b.host.wrote(b.path)
 		b.tree.Notice = undone.String()
 	case action.Key != 0:
 		player := b.host.player()

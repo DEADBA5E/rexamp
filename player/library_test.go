@@ -1,7 +1,9 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -185,5 +187,91 @@ func TestOfferPlayer(t *testing.T) {
 				t.Error("a second player took the same queue")
 			}
 		})
+	}
+}
+
+func TestLibraryReload(t *testing.T) {
+	type step struct {
+		at, mod time.Duration // ! when the block looks, and the file's modification time, after the first load
+		own     bool
+		due     bool
+	}
+	// ! steady has the file change every second and the block look a quarter second after each change.
+	steady := func(seconds int, due ...int) []step {
+		var steps []step
+		for s := 1; s <= seconds; s++ {
+			at := time.Duration(s) * time.Second
+			steps = append(steps, step{at: at + time.Second/4, mod: at, due: slices.Contains(due, s)})
+		}
+		return steps
+	}
+	tests := []struct {
+		name   string
+		loaded bool
+		steps  []step
+	}{
+		{"first load", false, []step{{due: true}}},
+		{"unchanged", true, []step{{at: time.Minute}}},
+		{"changed a moment ago", true, []step{{at: time.Second + reloadQuiet/2, mod: time.Second}}},
+		{"quiet since", true, []step{{at: time.Second + reloadQuiet/2, mod: time.Second}, {at: time.Second + reloadQuiet, mod: time.Second, due: true}}},
+		{"changed long ago", true, []step{{at: time.Hour, mod: time.Minute, due: true}}},
+		{"own change", true, []step{{at: time.Second, mod: time.Second, own: true, due: true}, {at: 2 * time.Second, mod: time.Second, own: true}}},
+		{"own change while others write", true, append(steady(3), step{at: 3*time.Second + time.Second/2, mod: 3*time.Second + time.Second/2, own: true, due: true})},
+		{"continuous writes", true, steady(23, 11, 22)},
+		{"quiet after continuous writes", true, append(steady(5), step{at: 5*time.Second + reloadQuiet, mod: 5 * time.Second, due: true})},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "test.cdb")
+			if err := os.WriteFile(path, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now().Add(-24 * time.Hour)
+			stat := func(mod time.Duration) os.FileInfo {
+				if err := os.Chtimes(path, start.Add(mod), start.Add(mod)); err != nil {
+					t.Fatal(err)
+				}
+				info, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return info
+			}
+			var f libraryFile
+			if tt.loaded {
+				f.load(stat(0))
+			}
+			for i, s := range tt.steps {
+				info := stat(s.mod)
+				if got := f.due(info, s.own, start.Add(s.at)); got != s.due {
+					t.Fatalf("step %d at %v: due = %v, want %v", i, s.at, got, s.due)
+				} else if got {
+					f.load(info)
+				}
+			}
+		})
+	}
+}
+
+func TestOwnChange(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.cdb")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := &host{}
+	h.wrote(path)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !h.own(path, info) {
+		t.Error("the change this process made is not its own")
+	}
+	later := info.ModTime().Add(time.Second)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ = os.Stat(path); h.own(path, info) {
+		t.Error("a later change from outside is this process's own")
 	}
 }
