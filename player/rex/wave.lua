@@ -179,11 +179,15 @@ local function draw(self, frame)
   end
 end
 
+-- ! Rex also closes every block when it stops the plugin, to reload it or to stop itself, and by then
+-- ! the plugin's server connection is gone. Those blocks come back, so their audio plays on in
+-- ! `wave audio` for the next helper to take over, and stops a few seconds later if none does.
 local function close(self)
-  if blocks[self.id] then
-    blocks[self.id] = nil
-    send(self, { close = true })
-  end
+  if not blocks[self.id] then return end
+  blocks[self.id] = nil
+  local _, problem = rex.call("session.list", {})
+  if problem then return end
+  send(self, { close = true })
 end
 
 local player = rex.block_type({
