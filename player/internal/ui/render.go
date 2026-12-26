@@ -2,7 +2,10 @@ package ui
 
 import (
 	"fmt"
+	"math/bits"
 	"strings"
+
+	"rex-wave/internal/wave"
 )
 
 type color int32
@@ -195,45 +198,105 @@ func (m *Model) footer(row []cell, pos, total float64) {
 	put(row, len(row)-len(end), end, gray)
 }
 
-func (m *Model) mirrored(rows [][]cell, start, perColumn float64, head int) {
-	half := float64(len(rows) * 4)
-	gain := m.gain(perColumn)
-	for x := range m.Width {
-		from := start + float64(x)*perColumn
-		bands := m.Track.Wave.Column(from, from+perColumn)
-		for y := range rows {
-			var px [8]color
-			for s := range px {
-				distance := half - (float64(y*8+s) + 0.5)
-				px[s] = shade(bands, max(distance, -distance)/half*gain, x < head)
+// ! sub is how many samples a cell holds across and down, one per eighth of a block character.
+const sub = 8
+
+// ! grid holds a cell's samples as band masks, top row first.
+type grid [sub][sub]uint8
+
+// ! samples reads the wave sub times per terminal column, each over a column-wide window centered on its eighth.
+// ! The windows overlap, so the wave is as calm as one window per column would draw it, but its edges move in eighths.
+func (m *Model) samples(last *reading, start, step float64) [][3]float64 {
+	key := reading{wave: m.Track.Wave, start: start, step: step, n: m.Width * sub}
+	if last.out != nil && last.wave == key.wave && last.start == key.start && last.step == key.step && last.n == key.n {
+		return last.out
+	}
+	key.out = smooth(m.Track.Wave.Spans(start, step, step*sub, key.n), sub/4)
+	*last = key
+	return key.out
+}
+
+// ! reading is the samples of one view, kept between frames so a view that has not moved is not read again. The main
+// ! view and the overview each keep their own.
+type reading struct {
+	wave        *wave.Wave
+	start, step float64
+	n           int
+	out         [][3]float64
+}
+
+// ! smooth fills dips and then trims spikes narrower than about half a cell. A loud hit leaves the window an eighth or two
+// ! before the next one enters, and that dip would show as a slit of background down the side of a bar.
+func smooth(in [][3]float64, r int) [][3]float64 {
+	filled := sweep(sweep(in, r, true), r, false)
+	return sweep(sweep(filled, r, false), r, true)
+}
+
+func sweep(in [][3]float64, r int, grow bool) [][3]float64 {
+	out := make([][3]float64, len(in))
+	for i := range in {
+		out[i] = in[i]
+		for j := max(0, i-r); j <= min(len(in)-1, i+r); j++ {
+			for b := range out[i] {
+				if grow {
+					out[i][b] = max(out[i][b], in[j][b])
+				} else {
+					out[i][b] = min(out[i][b], in[j][b])
+				}
 			}
-			rows[y][x] = m.edge(x, block(px))
+		}
+	}
+	return out
+}
+
+func (m *Model) mirrored(rows [][]cell, start, perColumn float64, head int) {
+	half := len(rows) / 2
+	scale := float64(half * sub)
+	gain := m.gain(perColumn)
+	all := m.samples(&m.mainRead, start, perColumn/sub)
+	for x := range m.Width {
+		bands := (*[sub][3]float64)(all[x*sub:])
+		// The upper half is drawn from the middle outward, so every cell knows what it rests on. The lower half is the
+		// upper one upside down, so the two meet exactly at the middle.
+		below := fullSupport
+		for y := half - 1; y >= 0 && below != (support{}); y-- {
+			var levels [sub]float64
+			for r := range levels {
+				levels[r] = (scale - (float64(y*sub+r) + 0.5)) / scale * gain
+			}
+			rows[y][x], below = sampled(bands, &levels, x < head, anchor{plain: x == 0 || x == m.Width-1, below: below})
+			rows[len(rows)-1-y][x] = upsideDown(rows[y][x])
 		}
 	}
 }
 
 func (m *Model) overview(rows [][]cell, pos, total float64) {
 	perColumn := total / float64(m.Width)
-	height := float64(len(rows) * 8)
+	height := float64(len(rows) * sub)
 	gain := m.gain(perColumn)
 	head := min(int(pos/perColumn), m.Width-1)
+	all := m.samples(&m.overviewRead, 0, perColumn/sub)
 	for x := range m.Width {
-		from := float64(x) * perColumn
-		bands := m.Track.Wave.Column(from, from+perColumn)
-		for y := range rows {
-			var px [8]color
-			for s := range px {
-				px[s] = shade(bands, (height-float64(y*8+s)-0.5)/height*gain, x < head)
+		bands := (*[sub][3]float64)(all[x*sub:])
+		below := fullSupport
+		for y := len(rows) - 1; y >= 0 && below != (support{}); y-- {
+			var levels [sub]float64
+			for r := range levels {
+				levels[r] = (height - float64(y*sub+r) - 0.5) / height * gain
 			}
-			rows[y][x] = m.edge(x, block(px))
-			if x == head {
-				rows[y][x] = cell{ch: '┃', fg: red}
+			rows[y][x], below = sampled(bands, &levels, x < head, anchor{plain: x == 0 || x == m.Width-1, below: below})
+		}
+		if x == head {
+			for _, row := range rows {
+				row[x] = cell{ch: '┃', fg: red}
 			}
 		}
 	}
 }
 
 func (m *Model) gain(perColumn float64) float64 {
+	// A span shorter than one wave entry reads that entry, so it is as loud as one entry.
+	perColumn = max(perColumn, 1/m.Track.Wave.Rate)
 	if g, ok := m.gains[perColumn]; ok {
 		return g
 	}
@@ -248,13 +311,18 @@ func (m *Model) gain(perColumn float64) float64 {
 	return g
 }
 
-func shade(bands [3]float64, level float64, played bool) color {
-	var mask int
-	for b, bit := range [3]int{4, 2, 1} {
+// ! mask sets a bit for each band louder than level: 4 low, 2 mid, 1 high.
+func mask(bands [3]float64, level float64) uint8 {
+	var m uint8
+	for b, bit := range [3]uint8{4, 2, 1} {
 		if bands[b] > level {
-			mask |= bit
+			m |= bit
 		}
 	}
+	return m
+}
+
+func tint(mask uint8, played bool) color {
 	c := bandColors[mask]
 	if played {
 		return (c >> 16 & 0xff * 2 / 5 << 16) | (c >> 8 & 0xff * 2 / 5 << 8) | c&0xff*2/5
@@ -262,22 +330,156 @@ func shade(bands [3]float64, level float64, played bool) color {
 	return c
 }
 
-// ! A cell shows two colours, so it splits where the bottom colour ends.
-func block(px [8]color) cell {
-	bottom, top := px[7], px[0]
-	n := 0
-	for n < 8 && px[7-n] == bottom {
-		n++
+// ! support holds, for each band, the sub columns it fills along the top row of the cell below: index k is the band
+// ! with mask bit 1<<k.
+type support [3]uint8
+
+var fullSupport = support{0xff, 0xff, 0xff}
+
+// ! anchor is what a cell rests on. A cell on the left or right edge of the pane is plain: Rex paints the pane's
+// ! padding with an edge cell's background, so it may only draw in its foreground color over the default background.
+type anchor struct {
+	plain bool
+	below support
+}
+
+// ! filledBy returns the samples each band fills when glyph g is drawn in color f over color b.
+func filledBy(f, b uint8, g uint64) (out [3]uint64) {
+	for k := range out {
+		if f>>k&1 == 1 {
+			out[k] |= g
+		}
+		if b>>k&1 == 1 {
+			out[k] |= ^g
+		}
 	}
+	return out
+}
+
+// ! rests reports whether every sample of each band rests on that band toward the middle: on the row below within the
+// ! cell, and along the bottom row on the cell below. A band louder than a row's level is louder than every row
+// ! below it, so the wave itself always rests.
+func (a anchor) rests(f, b uint8, g uint64) bool {
+	for k, p := range filledBy(f, b, g) {
+		if p<<sub&^p != 0 || uint8(p>>(sub*(sub-1)))&^a.below[k] != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// ! outer returns what the next cell up rests on.
+func outer(f, b uint8, g uint64) (s support) {
+	for k, p := range filledBy(f, b, g) {
+		s[k] = uint8(p)
+	}
+	return s
+}
+
+// ! sampled draws one cell from the bands of its sub columns and the level of each sub row, and returns what the next
+// ! cell up rests on. A band louder than one row is louder than every row below it, so a cell whose top and bottom
+// ! rows match is one color.
+func sampled(bands *[sub][3]float64, levels *[sub]float64, played bool, a anchor) (cell, support) {
+	first := mask(bands[0], levels[0])
+	same := true
+	for s := range sub {
+		if mask(bands[s], levels[0]) != first || mask(bands[s], levels[sub-1]) != first {
+			same = false
+			break
+		}
+	}
+	if same && (first == 0 || a.rests(first, first, ^uint64(0))) {
+		return pair('█', tint(first, played), tint(first, played)), outer(first, first, ^uint64(0))
+	}
+	var g grid
+	for r := range sub {
+		for s := range sub {
+			g[r][s] = mask(bands[s], levels[r])
+		}
+	}
+	c, f, b, glyph := block(&g, played, a)
+	return c, outer(f, b, glyph)
+}
+
+// ! A cell shows two colors, so block picks a glyph and two colors that get the fewest samples wrong, and returns them
+// ! with the glyph's bitmap. Each band it draws must rest on that band in the cell below, or it would float or overhang,
+// ! so band boundaries get side bars and quadrants without striping the wave.
+func block(g *grid, played bool, a anchor) (c cell, f, b uint8, glyph uint64) {
+	const masks, empty = len(bandColors), 0
+	var planes [masks]uint64
+	for r := range sub {
+		for s := range sub {
+			planes[g[r][s]] |= 1 << (r*sub + s)
+		}
+	}
+	// Empty and the colors in the cell. A color the cell does not hold scores all of its samples as wrong, so it is
+	// never better than empty.
+	try := []uint8{empty}
+	for m := uint8(1); m < uint8(masks); m++ {
+		if planes[m] != 0 {
+			try = append(try, m)
+		}
+	}
+	c, fewest := cell{ch: ' '}, bits.OnesCount64(^planes[empty])
+	for _, m := range try[1:] { // try[0] is empty, which the blank cell above already covers
+		if miss := sub*sub - bits.OnesCount64(planes[m]); miss < fewest && a.rests(m, m, ^uint64(0)) {
+			c, f, b, glyph, fewest = pair('█', tint(m, played), tint(m, played)), m, m, ^uint64(0), miss
+		}
+	}
+	for _, gl := range glyphs {
+		for _, fg := range try {
+			for _, bg := range try {
+				if fg == bg || a.plain && (fg == empty || bg != empty) {
+					continue
+				}
+				miss := bits.OnesCount64(gl.bits&^planes[fg]) + bits.OnesCount64(^gl.bits&^planes[bg])
+				if miss >= fewest || !a.rests(fg, bg, gl.bits) {
+					continue
+				}
+				c, f, b, glyph, fewest = pair(gl.ch, tint(fg, played), tint(bg, played)), fg, bg, gl.bits, miss
+			}
+		}
+	}
+	return c, f, b, glyph
+}
+
+// ! upsideDown draws a cell flipped top to bottom, with the glyph whose bitmap is the mirror of its own, in the same
+// ! colors and the same video, so an edge cell stays plain.
+func upsideDown(c cell) cell {
+	if ch, ok := flips[c.ch]; ok {
+		c.ch = ch
+	}
+	return c
+}
+
+// ! flips maps each glyph to the one that draws it upside down. Rows are bytes, so reversing the bytes flips the
+// ! bitmap. Every glyph has one; TestEveryGlyphFlips checks.
+var flips = func() map[rune]rune {
+	out := map[rune]rune{}
+	for _, g := range glyphs {
+		want := bits.ReverseBytes64(g.bits)
+		for _, h := range glyphs {
+			if h.bits == want {
+				out[g.ch] = h.ch
+				break
+			}
+		}
+	}
+	return out
+}()
+
+// ! pair draws ch in fg over bg. A terminal cannot draw a glyph in the default background color, so an empty fg
+// ! uses reverse video.
+func pair(ch rune, fg, bg color) cell {
 	switch {
-	case n == 8 && bottom == none:
+	case fg == bg && fg == none:
 		return cell{ch: ' '}
-	case n == 8:
-		return cell{ch: '█', fg: bottom}
-	case bottom == none:
-		return cell{ch: '▁' + rune(n-1), fg: top, reverse: true}
+	case fg == bg:
+		return cell{ch: '█', fg: fg}
+	case fg == none:
+		return cell{ch: ch, fg: bg, reverse: true}
 	}
-	return cell{ch: '▁' + rune(n-1), fg: bottom, bg: top}
+	return cell{ch: ch, fg: fg, bg: bg}
 }
 
 // ! edge makes a cell in the first or last column plain. Rex paints the pane's padding with the visible background of
@@ -289,27 +491,16 @@ func (m *Model) edge(x int, c cell) cell {
 	return plain(c)
 }
 
-// ! plain redraws a cell in one color over the default background: a bar filled from the top becomes an upper bar,
-// ! and a two-color cell becomes a full block of the color that covers more of it.
+// ! plain redraws a cell that shows a background color as a full block in that color, over the default background.
 func plain(c cell) cell {
 	switch {
 	case c.reverse:
-		// Filled at the top, with the bottom bar empty: draw the top part as an upper bar.
-		return cell{ch: upperBars[sub-1-int(c.ch-'▁')], fg: c.fg}
-	case c.bg == none:
-		return c
-	case c.ch < '▁' || c.ch > '▇' || c.ch-'▁' < sub/2:
-		// The bar covers half the cell or less, or a space shows only its background: fill with the background color.
+		return cell{ch: '█', fg: c.fg}
+	case c.bg != none:
 		return cell{ch: '█', fg: c.bg}
 	}
-	return cell{ch: '█', fg: c.fg}
+	return c
 }
-
-// ! upperBars holds the bars that fill a cell from the top, by how many eighths of it they cover.
-var upperBars = [sub]rune{' ', '▔', '🮂', '🮃', '▀', '🮄', '🮅', '🮆'}
-
-// ! sub is how many steps the bar glyphs divide a cell into.
-const sub = 8
 
 func (m *Model) downbeats(rows [][]cell, start, perColumn float64) {
 	beats := m.Track.Beats

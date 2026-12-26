@@ -199,6 +199,58 @@ func TestRenderFitsEverySize(t *testing.T) {
 	}
 }
 
+func TestBlockPicksTheBestBar(t *testing.T) {
+	fill := func(in func(r, s int) bool) *grid {
+		var g grid
+		for r := range sub {
+			for s := range sub {
+				if in(r, s) {
+					g[r][s] = 1
+				}
+			}
+		}
+		return &g
+	}
+	tests := map[string]struct {
+		g    *grid
+		want cell
+	}{
+		"empty":       {fill(func(r, s int) bool { return false }), cell{ch: ' '}},
+		"full":        {fill(func(r, s int) bool { return true }), cell{ch: '█', fg: bandColors[1]}},
+		"bottom 3":    {fill(func(r, s int) bool { return r >= 5 }), cell{ch: '▃', fg: bandColors[1]}},
+		"left 3":      {fill(func(r, s int) bool { return s < 3 }), cell{ch: '▍', fg: bandColors[1]}},
+		"right 2":     {fill(func(r, s int) bool { return s >= 6 }), cell{ch: '▊', fg: bandColors[1], reverse: true}},
+		"spike":       {fill(func(r, s int) bool { return s == 4 && r >= 2 || r >= 6 }), cell{ch: '▂', fg: bandColors[1]}},
+		"step":        {fill(func(r, s int) bool { return s < 4 || r >= 4 }), cell{ch: '▙', fg: bandColors[1]}},
+		"corner":      {fill(func(r, s int) bool { return s >= 4 && r >= 4 }), cell{ch: '▗', fg: bandColors[1]}},
+		"mostly left": {fill(func(r, s int) bool { return s < 5 && r >= 1 }), cell{ch: '▋', fg: bandColors[1]}},
+	}
+	for name, tt := range tests {
+		if got, _, _, _ := block(tt.g, false, anchor{below: fullSupport}); got != tt.want {
+			t.Errorf("%s: got %+v %q, want %+v %q", name, got, got.ch, tt.want, tt.want.ch)
+		}
+	}
+}
+
+func BenchmarkRender(b *testing.B) {
+	m, _ := newModel(50)
+	m.Width, m.Height = 200, 50
+	for b.Loop() {
+		m.Render()
+	}
+}
+
+// BenchmarkRenderPlaying moves the playhead every frame through a zoomed hour, so the main view is read again each time.
+func BenchmarkRenderPlaying(b *testing.B) {
+	w := percussive(3600)
+	f := &fakeTransport{pos: 1800, total: w.Duration(), playing: true}
+	m := &Model{Width: 200, Height: 50, Transport: f, Track: &library.Track{Title: "t", Wave: w}, zoom: 3}
+	for b.Loop() {
+		f.pos += 1.0 / 30
+		m.Render()
+	}
+}
+
 func TestEdgeCellsHaveNoBackground(t *testing.T) {
 	for _, pos := range []float64{0, 50, 99.99} {
 		for _, zoom := range []int{0, 3} {
@@ -213,7 +265,18 @@ func TestEdgeCellsHaveNoBackground(t *testing.T) {
 			}
 		}
 	}
-	if got := plain(cell{ch: '▂', fg: white, reverse: true}); got != (cell{ch: '🮅', fg: white}) {
-		t.Errorf("filled at the top: got %q", got.ch)
+}
+
+func TestPlainCellsUseRightBars(t *testing.T) {
+	var g grid
+	for r := range sub {
+		for s := sub - 2; s < sub; s++ {
+			g[r][s] = 1
+		}
+	}
+	// A bar along the right side would be a left bar in reverse video; an edge cell draws it as a right bar.
+	got, _, _, _ := block(&g, false, anchor{plain: true, below: fullSupport})
+	if got != (cell{ch: '🮇', fg: bandColors[1]}) {
+		t.Errorf("a bar along the right of an edge cell: got %+v %q", got, got.ch)
 	}
 }

@@ -29,6 +29,8 @@ type Model struct {
 	dragStart       float64
 	dragOverview    bool
 	gains           map[float64]float64
+	mainRead        reading
+	overviewRead    reading
 }
 
 // ! Playing is also true for a track that will play as soon as it has loaded.
