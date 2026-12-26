@@ -26,7 +26,7 @@
 | Enter, click a track | Play it from the start. With no player open, a second Enter opens one beside the library |
 | Space | Pause or play the player; plays the selected track if none is open |
 | g | Go to the playing track, if it is in the list |
-| Click or drag a waveform | Play from there, or seek the playing track |
+| Click a waveform | Play from there, or seek the playing track. While the button is down a white `│` and the Time column show where; release off the waveform or press Escape to cancel |
 | Click or drag the index at the right | Jump to the first track at that letter, BPM, key or minute |
 | Up / Down | Move; hold to repeat |
 | / , Escape | Search, clear |
