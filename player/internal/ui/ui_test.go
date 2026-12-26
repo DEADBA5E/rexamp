@@ -198,3 +198,22 @@ func TestRenderFitsEverySize(t *testing.T) {
 		t.Error("cue or phrase missing")
 	}
 }
+
+func TestEdgeCellsHaveNoBackground(t *testing.T) {
+	for _, pos := range []float64{0, 50, 99.99} {
+		for _, zoom := range []int{0, 3} {
+			m, _ := newModel(pos)
+			m.zoom = zoom
+			for y, row := range m.Frame() {
+				for _, c := range []cell{row[0], row[len(row)-1]} {
+					if c.bg != none || c.reverse {
+						t.Fatalf("at %v zoom %d, row %d: edge cell %q has a background, which Rex spills into the padding", pos, zoom, y, c.ch)
+					}
+				}
+			}
+		}
+	}
+	if got := plain(cell{ch: '▂', fg: white, reverse: true}); got != (cell{ch: '🮅', fg: white}) {
+		t.Errorf("filled at the top: got %q", got.ch)
+	}
+}

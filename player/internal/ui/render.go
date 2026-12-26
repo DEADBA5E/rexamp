@@ -207,7 +207,7 @@ func (m *Model) mirrored(rows [][]cell, start, perColumn float64, head int) {
 				distance := half - (float64(y*8+s) + 0.5)
 				px[s] = shade(bands, max(distance, -distance)/half*gain, x < head)
 			}
-			rows[y][x] = block(px)
+			rows[y][x] = m.edge(x, block(px))
 		}
 	}
 }
@@ -225,7 +225,7 @@ func (m *Model) overview(rows [][]cell, pos, total float64) {
 			for s := range px {
 				px[s] = shade(bands, (height-float64(y*8+s)-0.5)/height*gain, x < head)
 			}
-			rows[y][x] = block(px)
+			rows[y][x] = m.edge(x, block(px))
 			if x == head {
 				rows[y][x] = cell{ch: '┃', fg: red}
 			}
@@ -280,6 +280,37 @@ func block(px [8]color) cell {
 	return cell{ch: '▁' + rune(n-1), fg: bottom, bg: top}
 }
 
+// ! edge makes a cell in the first or last column plain. Rex paints the pane's padding with the visible background of
+// ! the cell beside it, so a background there would spill past the text into the padding.
+func (m *Model) edge(x int, c cell) cell {
+	if x != 0 && x != m.Width-1 {
+		return c
+	}
+	return plain(c)
+}
+
+// ! plain redraws a cell in one color over the default background: a bar filled from the top becomes an upper bar,
+// ! and a two-color cell becomes a full block of the color that covers more of it.
+func plain(c cell) cell {
+	switch {
+	case c.reverse:
+		// Filled at the top, with the bottom bar empty: draw the top part as an upper bar.
+		return cell{ch: upperBars[sub-1-int(c.ch-'▁')], fg: c.fg}
+	case c.bg == none:
+		return c
+	case c.ch < '▁' || c.ch > '▇' || c.ch-'▁' < sub/2:
+		// The bar covers half the cell or less, or a space shows only its background: fill with the background color.
+		return cell{ch: '█', fg: c.bg}
+	}
+	return cell{ch: '█', fg: c.fg}
+}
+
+// ! upperBars holds the bars that fill a cell from the top, by how many eighths of it they cover.
+var upperBars = [sub]rune{' ', '▔', '🮂', '🮃', '▀', '🮄', '🮅', '🮆'}
+
+// ! sub is how many steps the bar glyphs divide a cell into.
+const sub = 8
+
 func (m *Model) downbeats(rows [][]cell, start, perColumn float64) {
 	beats := m.Track.Beats
 	if len(beats) < 5 || (beats[4].Time-beats[0].Time)/perColumn < 6 {
@@ -307,7 +338,7 @@ func (m *Model) phraseRow(row []cell, column func(float64) int) {
 			c = gray
 		}
 		for x := from; x < to; x++ {
-			row[x] = cell{ch: ' ', bg: c}
+			row[x] = m.edge(x, cell{ch: ' ', bg: c})
 		}
 		if len(name)+2 <= to-from {
 			for i, r := range name {
