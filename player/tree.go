@@ -105,11 +105,17 @@ func (b *treeBrowser) follow() {
 	}
 }
 
-func (b *treeBrowser) handle(e ui.Event) (quit bool, err error) {
+func (b *treeBrowser) handle(ctx context.Context, e ui.Event) (quit bool, err error) {
 	action := b.tree.Handle(e)
 	switch {
 	case action.Quit:
 		return true, nil
+	case action.Undo:
+		undone, err := library.Undo(ctx, b.path)
+		if err != nil {
+			return false, err
+		}
+		b.tree.Notice = undone.String()
 	case action.Key != 0:
 		player := b.host.player()
 		if player == nil {
@@ -158,7 +164,7 @@ func (h *host) browseTree(ctx context.Context, bl *block, dbPath, folded string)
 			b.tree.Width, b.tree.Height = z.width, z.height
 		case <-bl.commands:
 		case e := <-bl.events:
-			quit, err := b.handle(e)
+			quit, err := b.handle(ctx, e)
 			if quit {
 				return nil
 			}

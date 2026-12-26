@@ -17,7 +17,7 @@ type Entry struct {
 	CatalogTrack, Catalog        string
 	BPM, Duration                float64
 	Overview                     *wave.Wave
-	Archived, Starred            bool
+	Archived, Starred, Best      bool
 }
 
 func (e Entry) Reviewed() bool { return e.Archived || e.Starred }
@@ -73,11 +73,7 @@ func List(ctx context.Context, dbPath string) ([]Playlist, error) {
 	for _, w := range waves {
 		overviews[w.AnalysisUuid] = w.Data
 	}
-	archived, err := members(ctx, q, ArchiveName)
-	if err != nil {
-		return nil, err
-	}
-	starred, err := members(ctx, q, StarredName)
+	marked, err := readMarks(ctx, q)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +92,7 @@ func List(ctx context.Context, dbPath string) ([]Playlist, error) {
 			continue
 		}
 		e := newEntry(dbPath, r)
-		e.Archived, e.Starred = archived[e.ID], starred[e.ID]
+		marked.mark(&e)
 		e.Overview = wave.FromPWV6(overviews[deref(r.AnalysisUuid)], e.Duration)
 		if !seen[e.ID] {
 			seen[e.ID] = true

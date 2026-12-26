@@ -31,7 +31,8 @@ func TestTree(t *testing.T) {
 		want   TreeAction
 		at     string
 	}{
-		{"moving shows the archive", "stars", []Event{down}, TreeAction{Show: library.ArchiveID}, "Archive"},
+		{"nothing is in Best yet", "stars", []Event{down}, TreeAction{}, "Best"},
+		{"moving shows the archive", "stars", []Event{down, down}, TreeAction{Show: library.ArchiveID}, "Archive"},
 		{"moving shows the playlist", library.ArchiveID, []Event{down, down}, TreeAction{Show: "x1"}, "One"},
 		{"a folder shows nothing", library.ArchiveID, []Event{down}, TreeAction{}, "X"},
 		{"enter plays", "x1", []Event{enter}, TreeAction{Show: "x1", Play: true}, "One"},
@@ -42,10 +43,12 @@ func TestTree(t *testing.T) {
 		{"a closed folder is skipped over", "x2", []Event{left, down}, TreeAction{}, "Y"},
 		{"right opens it again", "x2", []Event{left, right, right}, TreeAction{Show: "x1"}, "One"},
 		{"next set opens a closed folder", "x2", []Event{left, next}, TreeAction{Show: "x1", Play: true}, "One"},
-		{"click", "stars", []Event{{Kind: Press, X: 5, Y: 5}}, TreeAction{Show: "x1"}, "One"},
-		{"click a folder closes it", "stars", []Event{{Kind: Press, X: 5, Y: 4}}, TreeAction{}, "X"},
+		{"click", "stars", []Event{{Kind: Press, X: 5, Y: 6}}, TreeAction{Show: "x1"}, "One"},
+		{"click a folder closes it", "stars", []Event{{Kind: Press, X: 5, Y: 5}}, TreeAction{}, "X"},
 		{"click the footer", "stars", []Event{{Kind: Press, X: 5, Y: 11}}, TreeAction{}, "Starred"},
 		{"star goes to the player", "x1", []Event{{Kind: Rune, Rune: 's'}}, TreeAction{Key: 's'}, "One"},
+		{"best goes to the player", "x1", []Event{{Kind: Rune, Rune: 'S'}}, TreeAction{Key: 'S'}, "One"},
+		{"undo", "x1", []Event{{Kind: Rune, Rune: KeyUndo}}, TreeAction{Undo: true}, "One"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -93,7 +96,7 @@ func TestTreeFrame(t *testing.T) {
 
 func TestTableNextSet(t *testing.T) {
 	tree, table := newTree(), &Table{Width: 80, Height: 10}
-	table.Load(slices.DeleteFunc(tree.lists, func(p library.Playlist) bool { return p.ID == library.ArchiveID }))
+	table.Load(slices.DeleteFunc(tree.lists, func(p library.Playlist) bool { return p.ID == library.ArchiveID || p.Name == library.BestName }))
 	table.Show("x1")
 	if got := table.Handle(Event{Kind: Rune, Rune: '.'}).Pick.From.Playlist; got != "y1" {
 		t.Errorf("next set = %q", got)
@@ -122,8 +125,9 @@ func TestTreeCounts(t *testing.T) {
 		left, starred, archived int
 	}{
 		{treeRow{"", 0}, 1, 1, 1},
-		{treeRow{"", 2}, 0, 0, 1},
-		{treeRow{"X", 3}, 1, 1, 0},
+		{treeRow{"", 2}, 0, 0, 0},
+		{treeRow{"", 3}, 0, 0, 1},
+		{treeRow{"X", 4}, 1, 1, 0},
 		{treeRow{"X", -1}, 1, 1, 1},
 	} {
 		if left, starred, archived := tree.counts(tt.row); left != tt.left || starred != tt.starred || archived != tt.archived {
@@ -140,7 +144,7 @@ func TestTreeFolds(t *testing.T) {
 	again.Fold(tree.Folded())
 	again.Load(newTree().lists[:0])
 	again.Load([]library.Playlist{{Name: "All"}, {ID: "x1", Folder: "X"}, {ID: "y1", Folder: "Y"}})
-	if len(again.rows) != 4 || again.Folded() != "X\nY" {
+	if len(again.rows) != 6 || again.Folded() != "X\nY" {
 		t.Errorf("rows %+v, folded %q", again.rows, again.Folded())
 	}
 	again.Select("y1")

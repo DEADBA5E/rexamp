@@ -24,6 +24,7 @@ const (
 const (
 	keyTab    = 9
 	keyEscape = 27
+	KeyUndo   = 26 // ! what a terminal sends for Ctrl+Z
 	tableTop  = 2
 	dropping  = color(0x1f6f43)
 	star      = color(0xffc53d)
@@ -69,7 +70,7 @@ type Action struct {
 	Undo, Quit  bool
 	Toggle      bool
 	Archive     bool
-	Star        bool
+	Star, Best  bool
 }
 
 type tableRow struct {
@@ -169,7 +170,7 @@ func (t *Table) InArchive() bool { return t.Playlist().ID == "" && t.view == lib
 
 // ! NextLeft picks the first track that is still to be starred or archived, or the first of the starred or archived ones.
 func (t *Table) NextLeft() Pick {
-	decided := t.Playlist().Name == library.StarredName || t.view == library.Archived
+	decided := library.Picks(t.Playlist().Name) || t.view == library.Archived
 	i := slices.IndexFunc(t.shown, func(r tableRow) bool { return decided || !r.Reviewed() })
 	if i < 0 {
 		return Pick{}
@@ -633,6 +634,8 @@ func (t *Table) key(r rune) (action Action, err error) {
 	switch {
 	case r == 3:
 		action.Quit = true
+	case r == KeyUndo:
+		action.Undo = true
 	case r == keyEscape:
 		t.prompt, t.name, t.marked = noPrompt, "", nil
 		t.letGo()
@@ -713,6 +716,8 @@ func (t *Table) command(r rune) (action Action, err error) {
 		action.Archive = len(t.selection()) > 0
 	case 's':
 		action.Star = len(t.selection()) > 0
+	case 'S':
+		action.Best = len(t.selection()) > 0
 	case '.':
 		action.Pick = t.nextSet()
 	case 'E':
@@ -847,7 +852,10 @@ func (t *Table) Frame() Frame {
 			}
 			put(row, 0, mark, green)
 		}
-		if e.Starred {
+		switch {
+		case e.Best:
+			put(row, 1, "★★", star)
+		case e.Starred:
 			put(row, 1, "★", star)
 		}
 		bpm := "-"
@@ -918,7 +926,7 @@ func (t *Table) footer() (string, color) {
 	case t.view == library.Everything:
 		return "Archived tracks too  ↵ play  space pause  e archive or restore  E hide archived", white
 	case t.Playlist().ID == "":
-		return "↵ play  space pause  s star  e archive  E view  b k t a d o sort  / find  ⇥ playlist  x mark  y copy  n new playlist  q", faint
+		return "↵ play  space pause  s star  S best  e archive  E view  b k t a d o sort  / find  ⇥ playlist  x mark  y copy  n new playlist  q", faint
 	}
-	return "↵ play  space pause  s star  e archive  . next set  E view  ⇧↑↓ move  x mark  y copy  v paste  ⌫ remove  u undo  w open beside  n new", faint
+	return "↵ play  space pause  s star  S best  e archive  . next set  E view  ⇧↑↓ move  x mark  y copy  v paste  ⌫ remove  ^z undo  w open beside  n new", faint
 }

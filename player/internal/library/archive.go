@@ -2,19 +2,29 @@ package library
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 	"slices"
 
 	cdb "github.com/DEADBA5E/CDB"
 )
 
-// ! Archived and starred tracks are kept in playlists with these names. A playlist can't span catalogs, so each catalog has its own.
+// ! Archived, starred and best tracks are kept in playlists with these names. A playlist can't span catalogs, so each catalog has its own.
 const (
 	ArchiveName = "Archive"
 	StarredName = "Starred"
+	BestName    = "Best"
 )
+
+// ! The names of the actions in the library's history, which are also shown when they are undone.
+const (
+	actionStar, actionUnstar     = "star", "remove star"
+	actionBest, actionUnbest     = "best", "remove best"
+	actionArchive, actionRestore = "archive", "restore"
+	actionEdit                   = "edit"
+)
+
+// ! Picks says whether a playlist is one of the two that hold tracks worth keeping.
+func Picks(name string) bool { return name == StarredName || name == BestName }
 
 // ! ArchiveID stands for every archived track of the library, across catalogs and before there is an Archive playlist.
 const ArchiveID = "archive"
@@ -52,6 +62,23 @@ func members(ctx context.Context, q *cdb.Queries, name string) (map[string]bool,
 	return tracks, nil
 }
 
+type marks struct{ archived, starred, best map[string]bool }
+
+func readMarks(ctx context.Context, q *cdb.Queries) (m marks, err error) {
+	for name, to := range map[string]*map[string]bool{ArchiveName: &m.archived, StarredName: &m.starred, BestName: &m.best} {
+		if *to, err = members(ctx, q, name); err != nil {
+			return m, err
+		}
+	}
+	return m, nil
+}
+
+// ! mark counts a best track as starred, also if another tool only added it to Best.
+func (m marks) mark(e *Entry) {
+	e.Archived, e.Best = m.archived[e.ID], m.best[e.ID]
+	e.Starred = m.starred[e.ID] || e.Best
+}
+
 // ! Located finds every track file in the library by its path. The entries have no overview.
 func Located(ctx context.Context, dbPath string) (map[string]Entry, error) {
 	db, err := cdb.OpenQuick(ctx, dbPath)
@@ -60,11 +87,7 @@ func Located(ctx context.Context, dbPath string) (map[string]Entry, error) {
 	}
 	defer db.Close()
 	q := cdb.New(db)
-	archived, err := members(ctx, q, ArchiveName)
-	if err != nil {
-		return nil, err
-	}
-	starred, err := members(ctx, q, StarredName)
+	marked, err := readMarks(ctx, q)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +99,7 @@ func Located(ctx context.Context, dbPath string) (map[string]Entry, error) {
 	for _, r := range rows {
 		if r.FilePath != nil {
 			e := newEntry(dbPath, r)
-			e.Archived, e.Starred = archived[e.ID], starred[e.ID]
+			marked.mark(&e)
 			found[e.Path] = e
 		}
 	}
@@ -86,52 +109,50 @@ func Located(ctx context.Context, dbPath string) (map[string]Entry, error) {
 // ! SetArchived archives or restores tracks in the whole library, whichever playlist or catalog they were picked in.
 // ! A track is archived or starred, never both.
 func SetArchived(ctx context.Context, dbPath string, tracks []Entry, archived bool) error {
-	return decide(ctx, dbPath, tracks, ArchiveName, StarredName, archived)
+	if archived {
+		return decide(ctx, dbPath, actionArchive, tracks, []string{ArchiveName}, []string{StarredName, BestName})
+	}
+	return decide(ctx, dbPath, actionRestore, tracks, nil, []string{ArchiveName})
 }
 
 // ! SetStarred does the same for stars. A new star goes to the end of the Starred playlist.
 func SetStarred(ctx context.Context, dbPath string, tracks []Entry, starred bool) error {
-	return decide(ctx, dbPath, tracks, StarredName, ArchiveName, starred)
+	if starred {
+		return decide(ctx, dbPath, actionStar, tracks, []string{StarredName}, []string{ArchiveName})
+	}
+	return decide(ctx, dbPath, actionUnstar, tracks, nil, []string{StarredName, BestName})
 }
 
-func decide(ctx context.Context, dbPath string, tracks []Entry, name, other string, on bool) error {
-	db, err := cdb.OpenQuickWrite(ctx, dbPath)
-	if err != nil {
-		return fmt.Errorf("opening library: %w", err)
+// ! SetBest also stars the tracks. They keep the star when they are no longer among the best.
+func SetBest(ctx context.Context, dbPath string, tracks []Entry, best bool) error {
+	if best {
+		return decide(ctx, dbPath, actionBest, tracks, []string{StarredName, BestName}, []string{ArchiveName})
 	}
-	defer db.Close()
-	if err := setIn(ctx, db, name, tracks, on); err != nil || !on {
-		return err
-	}
-	return setIn(ctx, db, other, tracks, false)
+	return decide(ctx, dbPath, actionUnbest, tracks, nil, []string{BestName})
 }
 
-// ! Restore puts back whether tracks were archived or starred when the entries were read.
-func Restore(ctx context.Context, dbPath string, tracks []Entry) error {
-	db, err := cdb.OpenQuickWrite(ctx, dbPath)
-	if err != nil {
-		return fmt.Errorf("opening library: %w", err)
+func decide(ctx context.Context, dbPath, action string, tracks []Entry, add, remove []string) error {
+	picked := make([]reference, len(tracks))
+	for i, t := range tracks {
+		picked[i] = reference{Kind: "catalog_track", UUID: t.CatalogTrack}
 	}
-	defer db.Close()
-	for _, name := range []string{ArchiveName, StarredName} {
-		var in, out []Entry
-		for _, t := range tracks {
-			if name == ArchiveName && t.Archived || name == StarredName && t.Starred {
-				in = append(in, t)
-			} else {
-				out = append(out, t)
+	return record(ctx, dbPath, action, picked, func(r *recorder) error {
+		for _, name := range add {
+			if err := r.setIn(ctx, name, tracks, true); err != nil {
+				return err
 			}
 		}
-		if err := errors.Join(setIn(ctx, db, name, out, false), setIn(ctx, db, name, in, true)); err != nil {
-			return err
+		for _, name := range remove {
+			if err := r.setIn(ctx, name, tracks, false); err != nil {
+				return err
+			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
-func setIn(ctx context.Context, db *sql.DB, name string, tracks []Entry, on bool) error {
-	q := cdb.New(db)
-	all, err := playlists(ctx, q)
+func (r *recorder) setIn(ctx context.Context, name string, tracks []Entry, on bool) error {
+	all, err := playlists(ctx, r.Queries)
 	if err != nil {
 		return err
 	}
@@ -145,26 +166,25 @@ func setIn(ctx context.Context, db *sql.DB, name string, tracks []Entry, on bool
 			if len(all) > 0 {
 				p.Position = all[len(all)-1].Position + 1
 			}
-			if err := q.InsertCatalogPlaylist(ctx, cdb.InsertCatalogPlaylistParams(p)); err != nil {
+			if err := r.InsertCatalogPlaylist(ctx, cdb.InsertCatalogPlaylistParams(p)); err != nil {
 				return fmt.Errorf("adding %s: %w", name, err)
 			}
 			lists = append(lists, p)
 		}
 	}
-	have, err := members(ctx, q, name)
+	have, err := members(ctx, r.Queries, name)
 	if err != nil {
 		return err
 	}
 	for _, p := range lists {
-		rows, err := q.ListPlaylistTrackSummaries(ctx, p.Uuid)
+		rows, err := r.ListPlaylistTrackSummaries(ctx, p.Uuid)
 		if err != nil {
 			return fmt.Errorf("reading %s: %w", name, err)
 		}
-		var before, after []string
-		for _, r := range rows {
-			before = append(before, r.CatalogTrackUuid)
-			if on || !slices.ContainsFunc(tracks, func(t Entry) bool { return t.ID == r.TrackUuid }) {
-				after = append(after, r.CatalogTrackUuid)
+		var after []string
+		for _, row := range rows {
+			if on || !slices.ContainsFunc(tracks, func(t Entry) bool { return t.ID == row.TrackUuid }) {
+				after = append(after, row.CatalogTrackUuid)
 			}
 		}
 		for _, t := range tracks {
@@ -173,15 +193,11 @@ func setIn(ctx context.Context, db *sql.DB, name string, tracks []Entry, on bool
 				after = append(after, t.CatalogTrack)
 			}
 		}
-		if slices.Equal(before, after) {
+		if len(after) == len(rows) {
 			continue
 		}
-		err = cdb.SetPlaylistTracks(ctx, db, p.Uuid, before, after)
-		if errors.Is(err, cdb.ErrPlaylistChanged) {
-			return ErrChanged
-		}
-		if err != nil {
-			return fmt.Errorf("saving %s: %w", name, err)
+		if err := r.setTracks(ctx, p.Uuid, p.CatalogUuid, after); err != nil {
+			return err
 		}
 	}
 	return nil

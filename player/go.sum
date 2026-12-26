@@ -1,5 +1,5 @@
-github.com/DEADBA5E/CDB v0.4.0 h1:6c/gfCV+LhJyt10Gs9lrcn1Z3kXvNijvmKnLZ/FQ8J8=
-github.com/DEADBA5E/CDB v0.4.0/go.mod h1:n9ItYSL+FkmV4ZdAoCptzEoeIne9w6XWWlZxoHUdDTw=
+github.com/DEADBA5E/CDB v0.4.1-0.20261225212441-574654ff611a h1:oQbY8880G9DpYjgq8MfX6pydqmoXWSwpozm6isYpEW4=
+github.com/DEADBA5E/CDB v0.4.1-0.20261225212441-574654ff611a/go.mod h1:n9ItYSL+FkmV4ZdAoCptzEoeIne9w6XWWlZxoHUdDTw=
 github.com/cockroachdb/errors v1.14.0 h1:EfdVEJpN3z8rPMo43Yit59LxoiIa470fSXpZXuEs+ZI=
 github.com/cockroachdb/errors v1.14.0/go.mod h1:xRa70jZ9sNBQmISt5KmJmAD++E4dQHm89oCRiZGEdq0=
 github.com/cockroachdb/logtags v0.0.0-20230118201751-21c54148d20b h1:r6VH0faHjZeQy818SGhaone5OnYfxFR/+AzdY3sf5aE=

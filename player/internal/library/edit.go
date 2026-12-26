@@ -3,6 +3,7 @@ package library
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"maps"
@@ -16,19 +17,29 @@ var ErrChanged = errors.New("the playlist changed somewhere else, so nothing was
 
 // ! SetPlaylist replaces the playlist's catalog tracks, but only while it still holds the ones in before.
 func SetPlaylist(ctx context.Context, dbPath, playlist string, before, after []string) error {
-	db, err := cdb.OpenQuickWrite(ctx, dbPath)
-	if err != nil {
-		return fmt.Errorf("opening library: %w", err)
+	var added []reference
+	for _, track := range after {
+		if !slices.Contains(before, track) {
+			added = append(added, reference{Kind: "catalog_track", UUID: track})
+		}
 	}
-	defer db.Close()
-	err = cdb.SetPlaylistTracks(ctx, db, playlist, before, after)
-	if errors.Is(err, cdb.ErrPlaylistChanged) {
-		return ErrChanged
-	}
-	if err != nil {
-		return fmt.Errorf("saving playlist: %w", err)
-	}
-	return nil
+	return record(ctx, dbPath, actionEdit, added, func(r *recorder) error {
+		node, err := r.GetCatalogPlaylist(ctx, playlist)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrChanged
+		}
+		if err != nil {
+			return fmt.Errorf("reading playlist: %w", err)
+		}
+		rows, err := r.ListPlaylistTracks(ctx, playlist)
+		if err != nil {
+			return fmt.Errorf("reading playlist: %w", err)
+		}
+		if !slices.EqualFunc(rows, before, func(row cdb.CatalogPlaylistTrack, track string) bool { return row.CatalogTrackUuid == track }) {
+			return ErrChanged
+		}
+		return r.setTracks(ctx, playlist, node.CatalogUuid, after)
+	})
 }
 
 func NewPlaylist(ctx context.Context, dbPath, name string) (id string, err error) {

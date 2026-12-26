@@ -15,6 +15,7 @@ type TreeAction struct {
 	Show string
 	Play bool
 	Key  rune // ! for the player
+	Undo bool
 	Quit bool
 }
 
@@ -24,12 +25,12 @@ type treeRow struct {
 }
 
 type Tree struct {
-	Message        string
-	Width, Height  int
-	lists          []library.Playlist
-	closed         map[string]bool
-	rows           []treeRow
-	cursor, offset int
+	Message, Notice string
+	Width, Height   int
+	lists           []library.Playlist
+	closed          map[string]bool
+	rows            []treeRow
+	cursor, offset  int
 }
 
 func (t *Tree) Load(lists []library.Playlist) {
@@ -45,7 +46,8 @@ func (t *Tree) Load(lists []library.Playlist) {
 	}
 }
 
-// ! withArchive adds the archived tracks as a playlist, after the others that are outside a folder.
+// ! withArchive adds the archived tracks as a playlist, after the others that are outside a folder. Starred and Best are
+// ! listed too before they have a track, and then have no ID.
 func withArchive(lists []library.Playlist) []library.Playlist {
 	if len(lists) == 0 {
 		return nil
@@ -60,7 +62,13 @@ func withArchive(lists []library.Playlist) []library.Playlist {
 	if at < 0 {
 		at = len(lists)
 	}
-	return slices.Insert(slices.Clone(lists), at, archive)
+	var added []library.Playlist
+	for _, name := range []string{library.StarredName, library.BestName} {
+		if !slices.ContainsFunc(lists, func(p library.Playlist) bool { return p.Name == name }) {
+			added = append(added, library.Playlist{Name: name})
+		}
+	}
+	return slices.Insert(slices.Clone(lists), at, append(added, archive)...)
 }
 
 // ! Folded lists the closed folders, one per line, so they can be saved.
@@ -154,7 +162,13 @@ func (t *Tree) move(delta int) TreeAction {
 
 func (t *Tree) show(play bool) TreeAction {
 	row := t.current()
-	if row.list < 0 || t.lists[row.list].ID == "" {
+	if row.list < 0 {
+		return TreeAction{}
+	}
+	if p := t.lists[row.list]; p.ID == "" {
+		if library.Picks(p.Name) {
+			t.Notice = p.Name + " has no tracks yet"
+		}
 		return TreeAction{}
 	}
 	return TreeAction{Show: t.lists[row.list].ID, Play: play}
@@ -176,7 +190,7 @@ func (t *Tree) next() TreeAction {
 }
 
 func (t *Tree) Handle(e Event) TreeAction {
-	t.Message = ""
+	t.Message, t.Notice = "", ""
 	row := t.current()
 	switch e.Kind {
 	case Up, WheelUp:
@@ -220,7 +234,9 @@ func (t *Tree) key(r rune) TreeAction {
 		return t.show(true)
 	case '.':
 		return t.next()
-	case ' ', 's', 'e', 'n', 'p':
+	case KeyUndo:
+		return TreeAction{Undo: true}
+	case ' ', 's', 'S', 'e', 'n', 'p':
 		return TreeAction{Key: r}
 	case 'q', 3:
 		return TreeAction{Quit: true}
@@ -325,9 +341,12 @@ func (t *Tree) Frame() Frame {
 			}
 		}
 	}
-	footer, tint := "↵ play  s star  e archive  . next set", faint
-	if t.Message != "" {
+	footer, tint := "↵ play  s star  S best  e archive  . next set  ^z undo", faint
+	switch {
+	case t.Message != "":
 		footer, tint = t.Message, red
+	case t.Notice != "":
+		footer, tint = t.Notice, white
 	}
 	put(rows[t.Height-1], 0, fit(footer, t.Width), tint)
 	return rows
