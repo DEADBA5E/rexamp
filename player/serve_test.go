@@ -16,8 +16,17 @@ import (
 
 	"rex-wave/internal/audio"
 	"rex-wave/internal/audiod"
+	"rex-wave/internal/library"
 	"rex-wave/internal/media"
+	"rex-wave/internal/ui"
+	"rex-wave/internal/wave"
 )
+
+// ! received is a message from the helper as the plugin reads it, each run an array.
+type received struct {
+	blockMessage
+	Rows map[string][][]any `json:"rows"`
+}
 
 func TestServe(t *testing.T) {
 	tests := []struct {
@@ -44,7 +53,7 @@ func TestServe(t *testing.T) {
 			height, text, closing, closed := 0, "", false, false
 			lines := bufio.NewScanner(fromServe)
 			for lines.Scan() {
-				var m blockMessage
+				var m received
 				if err := json.Unmarshal(lines.Bytes(), &m); err != nil {
 					t.Fatal(err)
 				}
@@ -166,7 +175,7 @@ func helper(t *testing.T, audio backend) (send func(string), statuses <-chan sho
 	go func() {
 		lines := bufio.NewScanner(fromServe)
 		for lines.Scan() {
-			var m blockMessage
+			var m received
 			if json.Unmarshal(lines.Bytes(), &m) == nil && m.Status != nil {
 				all <- shown{m.Block, *m.Status}
 			}
@@ -298,4 +307,69 @@ func TestMediaKeysReachTheActivePlayer(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	keys.press(t, media.Next)
 	waitFor(t, statuses, "a on its next track", func(s shown) bool { return s.block == "a" && s.Path == tracks["a2"] })
+}
+
+// ! BenchmarkServePlaying sends the frames of a player 160 by 30 playing at 20 frames a second, as the helper does,
+// ! with a beat every half second, and reports the bytes sent per frame.
+func BenchmarkServePlaying(b *testing.B) {
+	bands := make([][3]uint8, 100*wave.DetailRate)
+	seed := uint32(1)
+	for i := range bands {
+		for k := range bands[i] {
+			seed = seed*1664525 + 1013904223
+			bands[i][k] = uint8(seed >> 25)
+		}
+	}
+	var beats []library.Beat
+	for i := range 200 {
+		beats = append(beats, library.Beat{Bar: i%4 + 1, Time: float64(i) / 2})
+	}
+	f := &fakeTransport{pos: 10}
+	m := &ui.Model{Width: 160, Height: 30, Transport: f, Track: &library.Track{Title: "t", Wave: wave.New(bands, wave.DetailRate), Beats: beats}}
+	var sent countingWriter
+	encoder := json.NewEncoder(&sent)
+	encoder.SetEscapeHTML(false)
+	blk := &block{id: "b", send: func(m blockMessage) error { return encoder.Encode(m) }}
+	for b.Loop() {
+		f.pos += 1.0 / 20
+		if f.pos > 90 {
+			f.pos = 10
+		}
+		if err := blk.paint(m.Frame(), status{}); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportMetric(float64(sent)/float64(b.N), "B/frame")
+}
+
+type countingWriter int
+
+func (w *countingWriter) Write(p []byte) (int, error) {
+	*w += countingWriter(len(p))
+	return len(p), nil
+}
+
+// ! A run reaches the plugin as the array of its fields that encoding/json writes for them, whatever its text holds.
+func TestRunsEncodeAsArrays(t *testing.T) {
+	runs := []ui.Run{
+		{Text: "▁▂█ x", Foreground: "#2040ff|#6080ff", Background: "#f0f0f0", Reverse: true},
+		{Text: "\"<a & b>\" \\ \u2028 \x01 漢字 é", Foreground: "", Background: ""},
+	}
+	var plain [][]any
+	for _, r := range runs {
+		plain = append(plain, []any{r.Text, r.Foreground, r.Background, r.Reverse})
+	}
+	encode := func(v any) string {
+		var b strings.Builder
+		e := json.NewEncoder(&b)
+		e.SetEscapeHTML(false)
+		if err := e.Encode(v); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	wire := []wireRun{wireRun(runs[0]), wireRun(runs[1])}
+	if got, want := encode(map[string][]wireRun{"1": wire}), encode(map[string][][]any{"1": plain}); got != want {
+		t.Errorf("got %s\nwant %s", got, want)
+	}
 }

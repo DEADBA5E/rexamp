@@ -161,3 +161,11 @@ func TestTableColumnsStayPutWithWideText(t *testing.T) {
 		}
 	}
 }
+
+func TestRuneWidthMatchesTheTables(t *testing.T) {
+	for r := rune(0); r < 0x20000; r++ {
+		if got, want := runeWidth(r), measureWidth(r); got != want {
+			t.Fatalf("%U: runeWidth %d, measureWidth %d", r, got, want)
+		}
+	}
+}

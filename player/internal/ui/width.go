@@ -2,6 +2,7 @@ package ui
 
 import (
 	"strings"
+	"sync"
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
@@ -12,6 +13,42 @@ import (
 // ! presentation, 0 for combining marks, format characters such as joiners and variation selectors, and controls,
 // ! 1 for the rest. Ambiguous characters take 1, as they do in a terminal that is not set up for East Asian text.
 func runeWidth(r rune) int {
+	switch {
+	case r >= 0 && r < commonEnd:
+		return int(commonWidths()[r])
+	case r >= legacyStart && r < legacyEnd:
+		return int(legacyWidths()[r-legacyStart])
+	}
+	return measureWidth(r)
+}
+
+const (
+	// ! commonEnd bounds the runes up to the box drawing and block elements, which every frame of the wave draws.
+	commonEnd = 0x3000
+	// ! legacyStart and legacyEnd bound the Symbols for Legacy Computing, which hold the right bars an edge cell draws.
+	legacyStart, legacyEnd = 0x1fb00, 0x1fc00
+)
+
+// ! commonWidths and legacyWidths hold measureWidth for their runes, looked up on every cell of every frame.
+var (
+	commonWidths = sync.OnceValue(func() (out *[commonEnd]int8) {
+		out = new([commonEnd]int8)
+		for r := range out {
+			out[r] = int8(measureWidth(rune(r)))
+		}
+		return out
+	})
+	legacyWidths = sync.OnceValue(func() (out *[legacyEnd - legacyStart]int8) {
+		out = new([legacyEnd - legacyStart]int8)
+		for i := range out {
+			out[i] = int8(measureWidth(legacyStart + rune(i)))
+		}
+		return out
+	})
+)
+
+// ! measureWidth is runeWidth looked up in the Unicode tables.
+func measureWidth(r rune) int {
 	if unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf, unicode.Cc) {
 		return 0
 	}

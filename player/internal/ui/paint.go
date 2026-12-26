@@ -249,33 +249,43 @@ func (t tone) on(g *ground, k *ink, inHalo bool, shade float64) color {
 }
 
 // ! paint colors the cells of rows, whose fg and bg hold band masks, from each column's palette, in the tone
-// ! toneAt gives each column. Contrast rises by up to shadeDepth toward the middle of the wave, where a mirrored
-// ! wave's halves meet and the bottom of one that is not, and falls toward the tips. A mirrored wave's lower half is
-// ! drawn again from its upper half. Colors change but video does not, so an edge cell stays plain.
+// ! toneAt gives each column. A mirrored wave's lower half is drawn again from its upper half.
 func paint(rows [][]cell, pals []palette, mirrored bool, head int) {
+	if len(rows) == 0 || mirrored && len(rows) < 2 {
+		return
+	}
+	for x := range min(len(rows[0]), len(pals)) {
+		paintColumn(rows, x, toneAt(x, head), &pals[x], mirrored)
+	}
+}
+
+// ! The tones a column takes: played before the playhead, and ahead from it on.
+var (
+	playedTone = tone{keep: playedKeep}
+	aheadTone  = tone{keep: 1}
+)
+
+// ! paintColumn colors column x of rows from palette p in tone t. Contrast rises by up to shadeDepth toward the
+// ! middle of the wave, where a mirrored wave's halves meet and the bottom of one that is not, and falls toward the
+// ! tips. A mirrored wave's lower half is drawn again from its upper half. Colors change but video does not, so an
+// ! edge cell stays plain.
+func paintColumn(rows [][]cell, x int, t tone, p *palette, mirrored bool) {
 	n := len(rows)
 	if mirrored {
 		n /= 2
 	}
-	if n == 0 {
-		return
-	}
-	width := min(len(rows[0]), len(pals))
 	step := 1 / float64(n)
-	for x := range width {
-		t, p := toneAt(x, head), &pals[x]
-		for y := range n {
-			c := &rows[y][x]
-			if c.fg == none && c.bg == none {
-				continue
-			}
-			shade := 1 + shadeDepth*(0.5-(float64(n-1-y)+0.5)*step)
-			c.fg, c.bg = t.color(p, c.fg, shade), t.color(p, c.bg, shade)
+	for y := range n {
+		c := &rows[y][x]
+		if c.fg == none && c.bg == none {
+			continue
 		}
-		if mirrored {
-			for y := range n {
-				rows[len(rows)-1-y][x] = upsideDown(rows[y][x])
-			}
+		shade := 1 + shadeDepth*(0.5-(float64(n-1-y)+0.5)*step)
+		c.fg, c.bg = t.color(p, c.fg, shade), t.color(p, c.bg, shade)
+	}
+	if mirrored {
+		for y := range n {
+			rows[len(rows)-1-y][x] = upsideDown(rows[y][x])
 		}
 	}
 }

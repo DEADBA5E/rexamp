@@ -74,7 +74,7 @@ func (s *served) send(messages ...any) {
 func (s *served) status(block string, ok func(status) bool) status {
 	s.t.Helper()
 	for s.lines.Scan() {
-		var m blockMessage
+		var m received
 		if err := json.Unmarshal(s.lines.Bytes(), &m); err != nil {
 			s.t.Fatal(err)
 		}

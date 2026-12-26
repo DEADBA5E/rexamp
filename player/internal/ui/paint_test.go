@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"rex-wave/internal/library"
 )
 
 func distance(a, b lab) float64 { return math.Sqrt(sq(a.l-b.l) + sq(a.a-b.a) + sq(a.b-b.b)) }
@@ -296,6 +298,36 @@ func TestPlayingFrameSendsPairsOnlyInTheWave(t *testing.T) {
 	for _, r := range f.Runs(0) {
 		if strings.Contains(r.Foreground+r.Background, "|") {
 			t.Errorf("the header sends %+v as a pair", r)
+		}
+	}
+}
+
+// ! The wave drawn from the still wave matches the wave shaped and painted whole, frame after frame, as the playhead
+// ! moves and as the view scrolls, zooms and resizes.
+func TestStillWaveMatchesPaintingWhole(t *testing.T) {
+	w := percussive(120)
+	f := &fakeTransport{total: w.Duration(), playing: true}
+	m := &Model{Transport: f, Track: &library.Track{Title: "t", Wave: w}}
+	sizes := [][2]int{{160, 30}, {100, 14}, {37, 9}, {160, 30}}
+	for _, size := range sizes {
+		m.Width, m.Height = size[0], size[1]
+		for _, zoom := range []int{0, 2} {
+			m.zoom = zoom
+			for pos := 0.0; pos < w.Duration(); pos += 1.9 {
+				f.pos = pos
+				start, perColumn := m.window()
+				head := min(int((pos-start)/perColumn), m.Width-1)
+				rows := m.layout().mainRows
+				got, want := blank(m.Width, rows), blank(m.Width, rows)
+				m.wave(got, start, perColumn, head)
+				m.mirrored(want, start, perColumn)
+				paint(want, m.mainRead.palettes(), true, head)
+				for y := range want {
+					if !slices.Equal(got[y], want[y]) {
+						t.Fatalf("%dx%d zoom %d at %v: row %d differs", m.Width, m.Height, zoom, pos, y)
+					}
+				}
+			}
 		}
 	}
 }

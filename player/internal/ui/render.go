@@ -124,8 +124,7 @@ func (m *Model) Frame() Frame {
 
 	main := rows[l.main : l.main+l.mainRows]
 	if m.Track.Wave != nil {
-		m.mirrored(main, start, perColumn)
-		paint(main, m.mainRead.palettes(), true, head)
+		m.wave(main, start, perColumn, head)
 	}
 	m.downbeats(main, start, perColumn)
 	for _, row := range main {
@@ -149,11 +148,12 @@ func (m *Model) Frame() Frame {
 
 func blank(width, height int) Frame {
 	rows := make(Frame, max(0, height))
+	cells := make([]cell, width*len(rows))
+	for i := range cells {
+		cells[i].ch = ' '
+	}
 	for y := range rows {
-		rows[y] = make([]cell, width)
-		for x := range rows[y] {
-			rows[y][x].ch = ' '
-		}
+		rows[y] = cells[y*width : (y+1)*width : (y+1)*width]
 	}
 	return rows
 }
@@ -321,6 +321,62 @@ func sweep(in [][3]float64, r int, grow bool) [][3]float64 {
 		}
 	}
 	return out
+}
+
+// ! wave draws the main view's wave in rows, played before the playhead at head, from the view's still wave.
+func (m *Model) wave(rows [][]cell, start, perColumn float64, head int) {
+	if len(rows) < 2 {
+		return
+	}
+	s := m.stillWave(len(rows), start, perColumn)
+	width := min(m.Width, len(m.mainRead.palettes()))
+	for x := range width {
+		from := s.ahead
+		if toneAt(x, head) == playedTone {
+			from = s.played
+		}
+		for y, row := range rows {
+			row[x] = from[y][x]
+		}
+	}
+	for x := width; x < m.Width; x++ {
+		for y, row := range rows {
+			row[x] = s.shaped[y][x]
+		}
+	}
+}
+
+// ! still is the main view's wave shaped, and painted whole in each tone a column takes. It is kept while the view,
+// ! its height and its gain stay, so most frames neither shape nor paint the wave.
+type still struct {
+	wave                  *wave.Wave
+	start, step, gain     float64
+	width, height         int
+	shaped, played, ahead [][]cell
+}
+
+// ! stillWave returns the still wave of a main view height rows tall, shaping and painting it again when the view
+// ! has changed.
+func (m *Model) stillWave(height int, start, perColumn float64) *still {
+	m.samples(&m.mainRead, start, perColumn/sub)
+	key := still{wave: m.Track.Wave, start: start, step: perColumn / sub, gain: m.gain(perColumn), width: m.Width, height: height}
+	s := &m.still
+	if s.shaped != nil && s.wave == key.wave && s.start == key.start && s.step == key.step && s.gain == key.gain && s.width == key.width && s.height == key.height {
+		return s
+	}
+	key.shaped, key.played, key.ahead = blank(m.Width, height), blank(m.Width, height), blank(m.Width, height)
+	m.mirrored(key.shaped, start, perColumn)
+	pals := m.mainRead.palettes()
+	for y := range key.shaped {
+		copy(key.played[y], key.shaped[y])
+		copy(key.ahead[y], key.shaped[y])
+	}
+	for x := range min(m.Width, len(pals)) {
+		paintColumn(key.played, x, playedTone, &pals[x], true)
+		paintColumn(key.ahead, x, aheadTone, &pals[x], true)
+	}
+	*s = key
+	return s
 }
 
 // ! mirrored shapes the wave in rows, leaving each cell's fg and bg as the band masks it draws, for paint to color.
@@ -737,17 +793,17 @@ type Run struct {
 	Reverse                      bool
 }
 
-// ! hex returns c as Rex takes it: "#rrggbb", or for a themed color its dark and light sides as "#rrggbb|#rrggbb".
-func (c color) hex() string {
+// ! appendHex appends c as Rex takes it to b: "#rrggbb", or for a themed color its dark and light sides as
+// ! "#rrggbb|#rrggbb", and nothing for none.
+func (c color) appendHex(b []byte) []byte {
 	if c == none {
-		return ""
+		return b
 	}
-	var buf [15]byte
-	b := appendHex(buf[:0], c.dark())
+	b = appendHex(b, c.dark())
 	if l := c.light(); l != none {
 		b = appendHex(append(b, '|'), l)
 	}
-	return string(b)
+	return b
 }
 
 func appendHex(b []byte, c color) []byte {
@@ -759,12 +815,17 @@ func appendHex(b []byte, c color) []byte {
 	return b
 }
 
+// ! Runs splits row y into runs of cells drawn alike. The runs' text and colors share one string.
 func (rows Frame) Runs(y int) []Run {
-	var runs []Run
 	row := rows[y]
+	type span struct {
+		text, fg, bg int // where the run's text, foreground and background end
+		reverse      bool
+	}
+	spans := make([]span, 0, 8)
+	var b []byte
 	for from := 0; from < len(row); {
 		to, first := from, row[from]
-		var text strings.Builder
 		for ; to < len(row); to++ {
 			r, ok := shown(row, to)
 			if !ok {
@@ -773,12 +834,29 @@ func (rows Frame) Runs(y int) []Run {
 			if c := row[to]; c.fg != first.fg || c.bg != first.bg || c.reverse != first.reverse {
 				break
 			}
-			text.WriteRune(r)
+			b = utf8.AppendRune(b, r)
 		}
-		runs = append(runs, Run{Text: text.String(), Foreground: first.fg.hex(), Background: first.bg.hex(), Reverse: first.reverse})
+		s := span{text: len(b), reverse: first.reverse}
+		b = first.fg.appendHex(b)
+		s.fg = len(b)
+		b = first.bg.appendHex(b)
+		s.bg = len(b)
+		spans = append(spans, s)
 		from = to
 	}
+	all := string(b)
+	runs := make([]Run, len(spans))
+	start := 0
+	for i, s := range spans {
+		runs[i] = Run{Text: all[start:s.text], Foreground: all[s.text:s.fg], Background: all[s.fg:s.bg], Reverse: s.reverse}
+		start = s.bg
+	}
 	return runs
+}
+
+// ! Same reports whether row y draws the same as it does in other, which may be nil.
+func (rows Frame) Same(y int, other Frame) bool {
+	return y < len(other) && slices.Equal(rows[y], other[y])
 }
 
 func (rows Frame) Lines() []string {
