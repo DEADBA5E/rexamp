@@ -26,6 +26,8 @@
 // ! on the active player in the audio process itself, and its Now Playing shows that player. Next
 // ! and previous need the UI's queue, so the audio process pushes them to the active player's
 // ! client as a remote message, and does nothing with them while that player has no client.
+// ! Now Playing shows the track's cover too, which the audio process looks up itself from the
+// ! path it opens (package artwork), so the protocol carries no pictures.
 // !
 // ! The waveform: the audio process has the decoded samples, so it computes the bands from them
 // ! when the UI asks, and sends them once with the open reply, about 450 bytes a second of audio.

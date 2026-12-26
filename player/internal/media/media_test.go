@@ -32,3 +32,14 @@ func TestFields(t *testing.T) {
 		t.Errorf("states = %v, %v", paused.State(), (*Info)(nil).State())
 	}
 }
+
+func TestSameArtwork(t *testing.T) {
+	cover := []byte("cover")
+	copied := slices.Clone(cover)
+	if !SameArtwork(nil, nil) || !SameArtwork(nil, []byte{}) || !SameArtwork(cover, cover) {
+		t.Error("the same cover differs")
+	}
+	if SameArtwork(cover, nil) || SameArtwork(cover, copied) || SameArtwork(cover, cover[:2]) {
+		t.Error("another cover is the same")
+	}
+}
