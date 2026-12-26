@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -347,5 +348,45 @@ func TestTableNewPlaylist(t *testing.T) {
 	}
 	if action.New != "NYE b" || table.sort != ByBPM {
 		t.Errorf("new = %q", action.New)
+	}
+}
+
+func TestTableSearchFolds(t *testing.T) {
+	entries := []library.Entry{
+		{ID: "composed", Path: "/1", Title: "Élan", Artist: "Nightwish"},
+		{ID: "decomposed", Path: "/2", Title: "E\u0301lan", Artist: "Cover"},
+		{ID: "fullwidth", Path: "/3", Title: "Ｅｌａｎ", Artist: "Wide"},
+		{ID: "ligature", Path: "/4", Title: "Set the ﬁre", Artist: "Hot"},
+		{ID: "sharp", Path: "/5", Title: "Straße", Artist: "Kraftwerk"},
+		{ID: "plain", Path: "/6", Title: "Other", Artist: "Someone"},
+	}
+	tests := []struct {
+		query string
+		want  []string
+	}{
+		{"elan", []string{"composed", "decomposed", "fullwidth"}},
+		{"ÉLAN", []string{"composed", "decomposed", "fullwidth"}},
+		{"E\u0301LAN", []string{"composed", "decomposed", "fullwidth"}},
+		{"fire", []string{"ligature"}},
+		{"ﬁre", []string{"ligature"}},
+		{"strasse", []string{"sharp"}},
+		{"STRASSE", []string{"sharp"}},
+		{"kraftwerk strasse", []string{"sharp"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.query, func(t *testing.T) {
+			tab := &Table{Width: 80, Height: 20}
+			tab.Load([]library.Playlist{{Name: "All", Entries: entries}})
+			tab.search(tt.query)
+			var got []string
+			for _, r := range tab.shown {
+				got = append(got, r.ID)
+			}
+			slices.Sort(got)
+			want := slices.Sorted(slices.Values(tt.want))
+			if strings.Join(got, ",") != strings.Join(want, ",") {
+				t.Errorf("search %q: got %v, want %v", tt.query, got, want)
+			}
+		})
 	}
 }
