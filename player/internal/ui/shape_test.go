@@ -8,17 +8,14 @@ import (
 	"rex-wave/internal/wave"
 )
 
-// overhangs draws rows of wave from the glyph bitmaps and counts samples of each band whose neighbor toward the middle
-// lacks that band: a part of it that is wider farther out, or floats. In a mirrored wave the middle is between the two
-// halves; otherwise it is the bottom. It also returns how many samples are drawn at all.
+// overhangs draws rows of shaped wave, whose cells hold band masks for colors, from the glyph bitmaps and counts samples
+// of each band whose neighbor toward the middle lacks that band: a part of it that is wider farther out, or floats. In
+// a mirrored wave the middle is between the two halves; otherwise it is the bottom. It also returns how many samples
+// are drawn at all.
 func overhangs(rows [][]cell, mirrored bool) (count, drawn int) {
 	shapes := map[rune]uint64{'█': ^uint64(0), ' ': 0}
 	for _, g := range glyphs {
 		shapes[g.ch] = g.bits
-	}
-	bandOf := map[color]uint8{}
-	for mask := range uint8(len(bandColors)) {
-		bandOf[tint(mask, false)], bandOf[tint(mask, true)] = mask, mask
 	}
 	height := len(rows) * sub
 	if height == 0 {
@@ -29,14 +26,9 @@ func overhangs(rows [][]cell, mirrored bool) (count, drawn int) {
 	for p := range filled {
 		filled[p] = make([]uint8, width)
 	}
-	skip := map[int]bool{}
 	for y, row := range rows {
 		for x, c := range row {
-			shape, ok := shapes[c.ch]
-			if !ok {
-				skip[x] = true // the playhead and beat marks
-				continue
-			}
+			shape := shapes[c.ch]
 			for r := range sub {
 				for s := range sub {
 					on := shape>>(r*sub+s)&1 == 1
@@ -46,7 +38,7 @@ func overhangs(rows [][]cell, mirrored bool) (count, drawn int) {
 					} else if c.reverse {
 						paint = none
 					}
-					filled[y*sub+r][x*sub+s] = bandOf[paint]
+					filled[y*sub+r][x*sub+s] = uint8(paint)
 				}
 			}
 		}
@@ -61,9 +53,6 @@ func overhangs(rows [][]cell, mirrored bool) (count, drawn int) {
 			inner = p - 1
 		}
 		for q := range width {
-			if skip[q/sub] {
-				continue
-			}
 			if filled[p][q] != 0 {
 				drawn++
 			}
@@ -112,10 +101,13 @@ func TestWaveHasNoOverhangs(t *testing.T) {
 		f := &fakeTransport{pos: w.Duration() / 3, total: w.Duration()}
 		m := &Model{Width: v.width, Height: v.height, Transport: f, Track: &library.Track{Title: "t", Wave: w}}
 		m.zoom = v.zoom
-		frame, l := m.Frame(), m.layout()
-		views := map[string][][]cell{"wave": frame[l.main : l.main+l.mainRows]}
+		l := m.layout()
+		start, perColumn := m.window()
+		views := map[string][][]cell{"wave": blank(v.width, l.mainRows)}
+		m.mirrored(views["wave"], start, perColumn)
 		if l.overview >= 0 {
-			views["overview"] = frame[l.overview : l.overview+l.overviewRows]
+			views["overview"] = blank(v.width, l.overviewRows)
+			m.shapeOverview(views["overview"], w.Duration()/float64(v.width))
 		}
 		for name, rows := range views {
 			n, drawn := overhangs(rows, name == "wave")

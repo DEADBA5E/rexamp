@@ -215,17 +215,17 @@ func TestBlockPicksTheBestBar(t *testing.T) {
 		want cell
 	}{
 		"empty":       {fill(func(r, s int) bool { return false }), cell{ch: ' '}},
-		"full":        {fill(func(r, s int) bool { return true }), cell{ch: '█', fg: bandColors[1]}},
-		"bottom 3":    {fill(func(r, s int) bool { return r >= 5 }), cell{ch: '▃', fg: bandColors[1]}},
-		"left 3":      {fill(func(r, s int) bool { return s < 3 }), cell{ch: '▍', fg: bandColors[1]}},
-		"right 2":     {fill(func(r, s int) bool { return s >= 6 }), cell{ch: '▊', fg: bandColors[1], reverse: true}},
-		"spike":       {fill(func(r, s int) bool { return s == 4 && r >= 2 || r >= 6 }), cell{ch: '▂', fg: bandColors[1]}},
-		"step":        {fill(func(r, s int) bool { return s < 4 || r >= 4 }), cell{ch: '▙', fg: bandColors[1]}},
-		"corner":      {fill(func(r, s int) bool { return s >= 4 && r >= 4 }), cell{ch: '▗', fg: bandColors[1]}},
-		"mostly left": {fill(func(r, s int) bool { return s < 5 && r >= 1 }), cell{ch: '▋', fg: bandColors[1]}},
+		"full":        {fill(func(r, s int) bool { return true }), cell{ch: '█', fg: 1}},
+		"bottom 3":    {fill(func(r, s int) bool { return r >= 5 }), cell{ch: '▃', fg: 1}},
+		"left 3":      {fill(func(r, s int) bool { return s < 3 }), cell{ch: '▍', fg: 1}},
+		"right 2":     {fill(func(r, s int) bool { return s >= 6 }), cell{ch: '▊', fg: 1, reverse: true}},
+		"spike":       {fill(func(r, s int) bool { return s == 4 && r >= 2 || r >= 6 }), cell{ch: '▂', fg: 1}},
+		"step":        {fill(func(r, s int) bool { return s < 4 || r >= 4 }), cell{ch: '▙', fg: 1}},
+		"corner":      {fill(func(r, s int) bool { return s >= 4 && r >= 4 }), cell{ch: '▗', fg: 1}},
+		"mostly left": {fill(func(r, s int) bool { return s < 5 && r >= 1 }), cell{ch: '▋', fg: 1}},
 	}
 	for name, tt := range tests {
-		if got, _, _, _ := block(tt.g, false, anchor{below: fullSupport}); got != tt.want {
+		if got, _, _, _ := block(tt.g, anchor{below: fullSupport}); got != tt.want {
 			t.Errorf("%s: got %+v %q, want %+v %q", name, got, got.ch, tt.want, tt.want.ch)
 		}
 	}
@@ -274,8 +274,8 @@ func TestPlainCellsUseRightBars(t *testing.T) {
 		}
 	}
 	// A bar along the right side would be a left bar in reverse video; an edge cell draws it as a right bar.
-	got, _, _, _ := block(&g, false, anchor{plain: true, below: fullSupport})
-	if got != (cell{ch: '🮇', fg: bandColors[1]}) {
+	got, _, _, _ := block(&g, anchor{plain: true, below: fullSupport})
+	if got != (cell{ch: '🮇', fg: 1}) {
 		t.Errorf("a bar along the right of an edge cell: got %+v %q", got, got.ch)
 	}
 }

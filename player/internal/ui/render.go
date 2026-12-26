@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"math/bits"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -21,9 +22,6 @@ const (
 	red   color = 0xff3b30
 	green color = 0x34d058
 )
-
-// ! Colours for overlapping bands, indexed by bit 0 high, bit 1 mid, bit 2 low.
-var bandColors = [8]color{none, 0xffffff, 0xffa500, 0xfff3d6, 0x0055e6, 0xd6dfff, 0xb56a08, 0xf7ebd6}
 
 var phraseColors = map[string]color{
 	"intro": 0xd9534f, "verse": 0x4a7fd6, "bridge": 0xc9a227, "chorus": 0x3fa66b,
@@ -111,7 +109,8 @@ func (m *Model) Frame() Frame {
 
 	main := rows[l.main : l.main+l.mainRows]
 	if m.Track.Wave != nil {
-		m.mirrored(main, start, perColumn, head)
+		m.mirrored(main, start, perColumn)
+		paint(main, m.mainRead.palettes(), true, head)
 	}
 	m.downbeats(main, start, perColumn)
 	for _, row := range main {
@@ -261,17 +260,19 @@ func (m *Model) samples(last *reading, start, step float64) [][3]float64 {
 		return last.out
 	}
 	key.out = smooth(m.Track.Wave.Spans(start, step, step*sub, key.n), sub/4)
+	key.mixed = last.mixed[:0]
 	*last = key
 	return key.out
 }
 
-// ! reading is the samples of one view, kept between frames so a view that has not moved is not read again. The main
-// ! view and the overview each keep their own.
+// ! reading is the samples of one view, and the palettes mixed from them, kept between frames so a view that has not
+// ! moved is not read again. The main view and the overview each keep their own.
 type reading struct {
 	wave        *wave.Wave
 	start, step float64
 	n           int
 	out         [][3]float64
+	mixed       []palette
 }
 
 // ! smooth fills dips and then trims spikes narrower than about half a cell. A loud hit leaves the window an eighth or two
@@ -298,7 +299,8 @@ func sweep(in [][3]float64, r int, grow bool) [][3]float64 {
 	return out
 }
 
-func (m *Model) mirrored(rows [][]cell, start, perColumn float64, head int) {
+// ! mirrored shapes the wave in rows, leaving each cell's fg and bg as the band masks it draws, for paint to color.
+func (m *Model) mirrored(rows [][]cell, start, perColumn float64) {
 	half := len(rows) / 2
 	scale := float64(half * sub)
 	gain := m.gain(perColumn)
@@ -313,7 +315,7 @@ func (m *Model) mirrored(rows [][]cell, start, perColumn float64, head int) {
 			for r := range levels {
 				levels[r] = (scale - (float64(y*sub+r) + 0.5)) / scale * gain
 			}
-			rows[y][x], below = sampled(bands, &levels, x < head, anchor{plain: x == 0 || x == m.Width-1, below: below})
+			rows[y][x], below = sampled(bands, &levels, anchor{plain: x == 0 || x == m.Width-1, below: below})
 			rows[len(rows)-1-y][x] = upsideDown(rows[y][x])
 		}
 	}
@@ -321,9 +323,21 @@ func (m *Model) mirrored(rows [][]cell, start, perColumn float64, head int) {
 
 func (m *Model) overview(rows [][]cell, pos, total float64) {
 	perColumn := total / float64(m.Width)
+	head := min(int(pos/perColumn), m.Width-1)
+	m.shapeOverview(rows, perColumn)
+	paint(rows, m.overviewRead.palettes(), false, head)
+	if head >= 0 {
+		for _, row := range rows {
+			row[head] = cell{ch: '┃', fg: red}
+		}
+	}
+}
+
+// ! shapeOverview shapes the whole track in rows from the bottom up, leaving each cell's fg and bg as the band masks
+// ! it draws, for paint to color.
+func (m *Model) shapeOverview(rows [][]cell, perColumn float64) {
 	height := float64(len(rows) * sub)
 	gain := m.gain(perColumn)
-	head := min(int(pos/perColumn), m.Width-1)
 	all := m.samples(&m.overviewRead, 0, perColumn/sub)
 	for x := range m.Width {
 		bands := (*[sub][3]float64)(all[x*sub:])
@@ -333,12 +347,7 @@ func (m *Model) overview(rows [][]cell, pos, total float64) {
 			for r := range levels {
 				levels[r] = (height - float64(y*sub+r) - 0.5) / height * gain
 			}
-			rows[y][x], below = sampled(bands, &levels, x < head, anchor{plain: x == 0 || x == m.Width-1, below: below})
-		}
-		if x == head {
-			for _, row := range rows {
-				row[x] = cell{ch: '┃', fg: red}
-			}
+			rows[y][x], below = sampled(bands, &levels, anchor{plain: x == 0 || x == m.Width-1, below: below})
 		}
 	}
 }
@@ -369,14 +378,6 @@ func mask(bands [3]float64, level float64) uint8 {
 		}
 	}
 	return m
-}
-
-func tint(mask uint8, played bool) color {
-	c := bandColors[mask]
-	if played {
-		return (c >> 16 & 0xff * 2 / 5 << 16) | (c >> 8 & 0xff * 2 / 5 << 8) | c&0xff*2/5
-	}
-	return c
 }
 
 // ! support holds, for each band, the sub columns it fills along the top row of the cell below: index k is the band
@@ -425,10 +426,10 @@ func outer(f, b uint8, g uint64) (s support) {
 	return s
 }
 
-// ! sampled draws one cell from the bands of its sub columns and the level of each sub row, and returns what the next
-// ! cell up rests on. A band louder than one row is louder than every row below it, so a cell whose top and bottom
-// ! rows match is one color.
-func sampled(bands *[sub][3]float64, levels *[sub]float64, played bool, a anchor) (cell, support) {
+// ! sampled shapes one cell from the bands of its sub columns and the level of each sub row, with band masks for
+// ! colors, and returns what the next cell up rests on. A band louder than one row is louder than every row below it,
+// ! so a cell whose top and bottom rows match is one color.
+func sampled(bands *[sub][3]float64, levels *[sub]float64, a anchor) (cell, support) {
 	first := mask(bands[0], levels[0])
 	same := true
 	for s := range sub {
@@ -438,7 +439,7 @@ func sampled(bands *[sub][3]float64, levels *[sub]float64, played bool, a anchor
 		}
 	}
 	if same && (first == 0 || a.rests(first, first, ^uint64(0))) {
-		return pair('█', tint(first, played), tint(first, played)), outer(first, first, ^uint64(0))
+		return pair('█', color(first), color(first)), outer(first, first, ^uint64(0))
 	}
 	var g grid
 	for r := range sub {
@@ -446,15 +447,15 @@ func sampled(bands *[sub][3]float64, levels *[sub]float64, played bool, a anchor
 			g[r][s] = mask(bands[s], levels[r])
 		}
 	}
-	c, f, b, glyph := block(&g, played, a)
+	c, f, b, glyph := block(&g, a)
 	return c, outer(f, b, glyph)
 }
 
 // ! A cell shows two colors, so block picks a glyph and two colors that get the fewest samples wrong, and returns them
 // ! with the glyph's bitmap. Each band it draws must rest on that band in the cell below, or it would float or overhang,
-// ! so band boundaries get side bars and quadrants without striping the wave.
-func block(g *grid, played bool, a anchor) (c cell, f, b uint8, glyph uint64) {
-	const masks, empty = len(bandColors), 0
+// ! so band boundaries get side bars and quadrants without striping the wave. The cell holds band masks for colors.
+func block(g *grid, a anchor) (c cell, f, b uint8, glyph uint64) {
+	const empty = 0
 	var planes [masks]uint64
 	for r := range sub {
 		for s := range sub {
@@ -472,7 +473,7 @@ func block(g *grid, played bool, a anchor) (c cell, f, b uint8, glyph uint64) {
 	c, fewest := cell{ch: ' '}, bits.OnesCount64(^planes[empty])
 	for _, m := range try[1:] { // try[0] is empty, which the blank cell above already covers
 		if miss := sub*sub - bits.OnesCount64(planes[m]); miss < fewest && a.rests(m, m, ^uint64(0)) {
-			c, f, b, glyph, fewest = pair('█', tint(m, played), tint(m, played)), m, m, ^uint64(0), miss
+			c, f, b, glyph, fewest = pair('█', color(m), color(m)), m, m, ^uint64(0), miss
 		}
 	}
 	for _, gl := range glyphs {
@@ -485,7 +486,7 @@ func block(g *grid, played bool, a anchor) (c cell, f, b uint8, glyph uint64) {
 				if miss >= fewest || !a.rests(fg, bg, gl.bits) {
 					continue
 				}
-				c, f, b, glyph, fewest = pair(gl.ch, tint(fg, played), tint(bg, played)), fg, bg, gl.bits, miss
+				c, f, b, glyph, fewest = pair(gl.ch, color(fg), color(bg)), fg, bg, gl.bits, miss
 			}
 		}
 	}
@@ -655,7 +656,12 @@ func (c color) hex() string {
 	if c == none {
 		return ""
 	}
-	return fmt.Sprintf("#%06x", int32(c))
+	const digits = "0123456789abcdef"
+	b := [7]byte{'#'}
+	for i := range 6 {
+		b[1+i] = digits[c>>(20-4*i)&0xf]
+	}
+	return string(b[:])
 }
 
 func (rows Frame) Runs(y int) []Run {
@@ -682,8 +688,9 @@ func (rows Frame) Runs(y int) []Run {
 
 func (rows Frame) Lines() []string {
 	out := make([]string, len(rows))
+	var b []byte
 	for y, row := range rows {
-		var b strings.Builder
+		b = b[:0]
 		last := cell{}
 		for x, c := range row {
 			r, ok := shown(row, x)
@@ -691,25 +698,33 @@ func (rows Frame) Lines() []string {
 				continue
 			}
 			if c.fg != last.fg || c.bg != last.bg || c.reverse != last.reverse {
-				b.WriteString("\x1b[0")
+				b = append(b, "\x1b[0"...)
 				if c.reverse {
-					b.WriteString(";7")
+					b = append(b, ";7"...)
 				}
 				if c.fg != none {
-					fmt.Fprintf(&b, ";38;2;%d;%d;%d", c.fg>>16&0xff, c.fg>>8&0xff, c.fg&0xff)
+					b = c.fg.appendSGR(append(b, ";38;2"...))
 				}
 				if c.bg != none {
-					fmt.Fprintf(&b, ";48;2;%d;%d;%d", c.bg>>16&0xff, c.bg>>8&0xff, c.bg&0xff)
+					b = c.bg.appendSGR(append(b, ";48;2"...))
 				}
-				b.WriteByte('m')
+				b = append(b, 'm')
 				last = c
 			}
-			b.WriteRune(r)
+			b = utf8.AppendRune(b, r)
 		}
-		b.WriteString("\x1b[0m")
-		out[y] = b.String()
+		b = append(b, "\x1b[0m"...)
+		out[y] = string(b)
 	}
 	return out
+}
+
+// ! appendSGR appends c's red, green and blue, each after a semicolon, as a terminal's 24-bit color takes them.
+func (c color) appendSGR(b []byte) []byte {
+	for shift := 16; shift >= 0; shift -= 8 {
+		b = strconv.AppendUint(append(b, ';'), uint64(c>>shift&0xff), 10)
+	}
+	return b
 }
 
 // ! putKeys draws a help line of actions separated by two spaces, such as "↵ play  b k t sort  q", with each
