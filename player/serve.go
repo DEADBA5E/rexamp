@@ -55,6 +55,7 @@ type status struct {
 
 type blockMessage struct {
 	Split  string             `json:"split,omitempty"`
+	Player string             `json:"player,omitempty"`
 	Block  string             `json:"block"`
 	Closed bool               `json:"closed,omitempty"`
 	Height int                `json:"height,omitempty"`
@@ -183,6 +184,7 @@ type host struct {
 	count     int
 	carried   *carried
 	clipboard []library.Entry
+	expected  command
 }
 
 func (h *host) receive(ctx context.Context, m hostMessage) {
@@ -196,6 +198,7 @@ func (h *host) receive(ctx context.Context, m hostMessage) {
 		return
 	}
 	if b == nil {
+		m = h.expected.fill(m)
 		b = h.start(ctx, m)
 	}
 	if m.Key != "" || m.Mouse == "press" {
@@ -249,6 +252,24 @@ func (h *host) start(ctx context.Context, m hostMessage) *block {
 		}
 	})
 	return b
+}
+
+// ! expect keeps what a library asked a new player block to play, for the block to pick up when it starts.
+func (h *host) expect(c command) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.expected = c
+}
+
+// ! fill gives a new player block that opens the expected track the queue and start the library picked it with,
+// ! which block options can't carry.
+func (c *command) fill(m hostMessage) hostMessage {
+	if m.Library != nil || m.Open == "" || m.Open != c.Open || m.Queue != (library.Queue{}) {
+		return m
+	}
+	m.Queue, m.At = c.Queue, c.From.at
+	*c = command{}
+	return m
 }
 
 func (h *host) play(ctx context.Context, b *block) error {

@@ -23,7 +23,7 @@
 | Key | Action |
 | --- | --- |
 | b, k, t, a, d, o | Sort by BPM, key, title, artist, time or playlist order (#); again reverses |
-| Enter, click a track | Play it from the start |
+| Enter, click a track | Play it from the start. With no player open, a second Enter opens one beside the library |
 | Space | Pause or play the player; plays the selected track if none is open |
 | Click or drag a waveform | Play from there, or seek the playing track |
 | Click or drag the index at the right | Jump to the first track at that letter, BPM, key or minute |
