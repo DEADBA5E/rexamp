@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -347,5 +349,93 @@ func TestTableNewPlaylist(t *testing.T) {
 	}
 	if action.New != "NYE b" || table.sort != ByBPM {
 		t.Errorf("new = %q", action.New)
+	}
+}
+
+func TestTableSearchFolds(t *testing.T) {
+	entries := []library.Entry{
+		{ID: "composed", Path: "/1", Title: "Élan", Artist: "Nightwish"},
+		{ID: "decomposed", Path: "/2", Title: "E\u0301lan", Artist: "Cover"},
+		{ID: "fullwidth", Path: "/3", Title: "Ｅｌａｎ", Artist: "Wide"},
+		{ID: "ligature", Path: "/4", Title: "Set the ﬁre", Artist: "Hot"},
+		{ID: "sharp", Path: "/5", Title: "Straße", Artist: "Kraftwerk"},
+		{ID: "plain", Path: "/6", Title: "Other", Artist: "Someone"},
+	}
+	tests := []struct {
+		query string
+		want  []string
+	}{
+		{"elan", []string{"composed", "decomposed", "fullwidth"}},
+		{"ÉLAN", []string{"composed", "decomposed", "fullwidth"}},
+		{"E\u0301LAN", []string{"composed", "decomposed", "fullwidth"}},
+		{"fire", []string{"ligature"}},
+		{"ﬁre", []string{"ligature"}},
+		{"strasse", []string{"sharp"}},
+		{"STRASSE", []string{"sharp"}},
+		{"kraftwerk strasse", []string{"sharp"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.query, func(t *testing.T) {
+			tab := &Table{Width: 80, Height: 20}
+			tab.Load([]library.Playlist{{Name: "All", Entries: entries}})
+			tab.search(tt.query)
+			var got []string
+			for _, r := range tab.shown {
+				got = append(got, r.ID)
+			}
+			slices.Sort(got)
+			want := slices.Sorted(slices.Values(tt.want))
+			if strings.Join(got, ",") != strings.Join(want, ",") {
+				t.Errorf("search %q: got %v, want %v", tt.query, got, want)
+			}
+		})
+	}
+}
+
+func TestTableGoToPlaying(t *testing.T) {
+	// ! By BPM the tracks are b d a c, and three rows fit.
+	for _, tt := range []struct {
+		name, playing, filter  string
+		cursor, offset         int
+		wantCursor, wantOffset int
+		notice                 string
+	}{
+		{"off screen below", "/c", "", 0, 0, 3, 1, ""},
+		{"off screen above", "/b", "", 3, 1, 0, 0, ""},
+		{"already visible", "/a", "", 0, 0, 2, 0, ""},
+		{"filtered out", "/c", "a 128", 1, 0, 1, 0, "The playing track isn't in this view"},
+		{"not in any list", "/elsewhere", "", 1, 0, 1, 0, "The playing track isn't in this view"},
+		{"nothing playing", "", "", 1, 0, 1, 0, "Nothing is playing"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			table := newTable()
+			table.Height, table.Playing = 6, tt.playing
+			if tt.filter != "" {
+				table.search(tt.filter)
+			}
+			table.cursor, table.offset = tt.cursor, tt.offset
+			table.Frame()
+			table.Handle(keys("g")[0])
+			table.Frame()
+			if table.cursor != tt.wantCursor || table.offset != tt.wantOffset || table.Notice != tt.notice {
+				t.Errorf("cursor %d offset %d notice %q, want %d %d %q", table.cursor, table.offset, table.Notice, tt.wantCursor, tt.wantOffset, tt.notice)
+			}
+		})
+	}
+}
+
+func TestTableGoToPlayingCenters(t *testing.T) {
+	entries := make([]library.Entry, 30)
+	for i := range entries {
+		id := fmt.Sprint(i)
+		entries[i] = library.Entry{ID: id, Path: "/" + id, BPM: float64(100 + i)}
+	}
+	table := &Table{Width: 80, Height: 10, Playing: "/20"}
+	table.Load([]library.Playlist{{Name: "All", Entries: entries}})
+	table.Frame()
+	table.Handle(keys("g")[0])
+	table.Frame()
+	if table.cursor != 20 || table.offset != 20-table.rows()/2 {
+		t.Errorf("cursor %d offset %d, want 20 %d", table.cursor, table.offset, 20-table.rows()/2)
 	}
 }

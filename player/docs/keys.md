@@ -23,13 +23,17 @@
 | Key | Action |
 | --- | --- |
 | b, k, t, a, d, o | Sort by BPM, key, title, artist, time or playlist order (#); again reverses |
-| Enter, click a track | Play it from the start |
+| Enter, click a track | Play it from the start. With no player open, a second Enter opens one beside the library |
 | Space | Pause or play the player; plays the selected track if none is open |
+| g | Go to the playing track, if it is in the list |
 | Click or drag a waveform | Play from there, or seek the playing track |
+| Click or drag the index at the right | Jump to the first track at that letter, BPM, key or minute |
 | Up / Down | Move; hold to repeat |
 | / , Escape | Search, clear |
 | Tab | Next playlist |
 | Left / Right | Page up / down |
+
+The index at the right follows the sort: letters for title and artist, and buckets of 10 BPM, Camelot keys or minutes. `#` holds titles that start with a digit or symbol, before A, and `ℵ` those in other scripts, such as Cyrillic or Japanese, after Z. A bright label has tracks, a dim one has none, and the blue one marks the track at the top of the list. When the block is too short for every label, the ones with the fewest tracks give way.
 
 ## Sets
 

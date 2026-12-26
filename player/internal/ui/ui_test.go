@@ -3,10 +3,8 @@ package ui
 import (
 	"math"
 	"reflect"
-	"regexp"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"rex-wave/internal/library"
 	"rex-wave/internal/wave"
@@ -175,7 +173,6 @@ func TestOverviewClickSeeksWholeTrack(t *testing.T) {
 }
 
 func TestRenderFitsEverySize(t *testing.T) {
-	escapes := regexp.MustCompile("\x1b\\[[0-9;]*m")
 	for height := range 30 {
 		for _, width := range []int{1, 10, 37, 200} {
 			for _, zoom := range []int{0, 3} {
@@ -186,7 +183,7 @@ func TestRenderFitsEverySize(t *testing.T) {
 					t.Fatalf("%dx%d: %d lines", width, height, len(lines))
 				}
 				for _, line := range lines {
-					if n := utf8.RuneCountInString(escapes.ReplaceAllString(line, "")); n != width {
+					if n := displayWidth(line); n != width {
 						t.Fatalf("%dx%d zoom %d: line is %d wide", width, height, zoom, n)
 					}
 				}
