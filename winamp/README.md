@@ -4,6 +4,8 @@ A music player in the style of Winamp 2 that runs as blocks in the Rex terminal.
 
 It is drawn from scratch and has no code or artwork from Winamp. It is not affiliated with Winamp's owners.
 
+<img src="docs/screenshot.png" width="400" alt="The main window, equalizer and playlist stacked in Rex">
+
 ## Use it
 
 In this folder, build it with Go, install `ffmpeg`, and add the plugin to Rex once:
@@ -15,7 +17,7 @@ echo 'rex.plugin({ name = "winamp", module = "winamp" })' >> ~/.config/rex/init.
 rex config reload
 ```
 
-Then, in a Rex terminal, open a file, a folder or an `.m3u` playlist in a new tab:
+Then, in a Rex terminal, open a file, a folder or an `.m3u` playlist. A new tab opens with the player in a narrow column beside a terminal:
 
 ```sh
 ./winamp open ~/Music

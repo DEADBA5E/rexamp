@@ -2,7 +2,7 @@
 
 A DJ music player and library browser in the style of rekordbox, that run as blocks in the Rex terminal.
 
-![The library browser beside the player in Rex](docs/screenshot.png)
+![The sets, the player and two playlist browsers in Rex](docs/screenshot.png)
 
 ## Motivation
 

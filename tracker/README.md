@@ -2,6 +2,8 @@
 
 A ProTracker-style music tracker that runs as blocks in the Rex terminal. It plays, edits and saves `.mod` files, and plays `.s3m` files.
 
+![The pattern, samples and scopes in Rex](docs/screenshot.png)
+
 ## Use it
 
 In this folder, build it with Go, install `ffmpeg` to load samples, and add the plugin to Rex once:

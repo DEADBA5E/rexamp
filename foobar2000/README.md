@@ -4,6 +4,8 @@ A music player in the style of foobar2000 that runs as blocks in the Rex termina
 
 It is drawn from scratch and has no code or artwork from foobar2000. It is not affiliated with foobar2000's author.
 
+![The controls, album list, properties and playlist in Rex](docs/screenshot.png)
+
 ## Use it
 
 In this folder, build it with Go, install `ffmpeg`, and add the plugin to Rex once:

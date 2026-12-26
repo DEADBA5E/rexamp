@@ -29,7 +29,8 @@ type split struct {
 	After     node    `json:"after"`
 }
 
-// window stacks the three blocks as Winamp stacks its windows. Only the first one opens the path.
+// window stacks the three blocks in a narrow column, as Winamp stacks its small windows, beside a terminal.
+// Only the first block opens the path.
 func window(path string) map[string]any {
 	block := func(kind string, options map[string]string) node {
 		return node{Block: &flavor{Flavor: "noah.winamp." + kind, Label: kind, Options: options}}
@@ -38,13 +39,15 @@ func window(path string) map[string]any {
 	if path != "" {
 		options["path"] = path
 	}
+	column := node{Split: &split{
+		Direction: "vertical", Ratio: 0.26, Before: block("main", options),
+		After: node{Split: &split{Direction: "vertical", Ratio: 0.36,
+			Before: block("equalizer", map[string]string{}), After: block("playlist", map[string]string{})}},
+	}}
+	shell := node{Block: &flavor{Flavor: "com.superlogical.terminal.shell", Label: "shell", Options: map[string]string{}}}
 	return map[string]any{
 		"window_label": "winamp",
-		"layout": node{Split: &split{
-			Direction: "vertical", Ratio: 0.3, Before: block("main", options),
-			After: node{Split: &split{Direction: "vertical", Ratio: 0.4,
-				Before: block("equalizer", map[string]string{}), After: block("playlist", map[string]string{})}},
-		}},
+		"layout":       node{Split: &split{Direction: "horizontal", Ratio: 0.3, Before: column, After: shell}},
 	}
 }
 
