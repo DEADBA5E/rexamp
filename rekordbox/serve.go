@@ -76,6 +76,7 @@ func restored[T any](text string) (view T, ok bool) {
 type blockMessage struct {
 	Split  string               `json:"split,omitempty"`
 	Player string               `json:"player,omitempty"`
+	Cover  bool                 `json:"cover,omitempty"`
 	Block  string               `json:"block"`
 	Closed bool                 `json:"closed,omitempty"`
 	Height int                  `json:"height,omitempty"`
@@ -285,6 +286,8 @@ func (h *host) start(ctx context.Context, m hostMessage) *block {
 	if m.Library == nil {
 		b.session = newSession(h.dbPath, h.audio, id)
 		b.session.wrote = h.wrote
+		b.session.cover = func() error { return b.send(blockMessage{Block: id, Cover: true}) }
+		b.session.model.Cover = true
 		run = func() error { return h.play(ctx, server, b) }
 	}
 	if m.Tree {
@@ -405,8 +408,19 @@ func (h *host) playing() (path string, position float64, paused bool) {
 	return b.session.playing.Load().(string), position, b.paused.Load()
 }
 
-func (h *host) fromBrowser(path string) string {
+// ! fromBrowser opens path in the player used last, or reports what a player plays: the block named
+// ! block when it is a player, else the player used last.
+func (h *host) fromBrowser(path, block string) string {
 	b := h.player()
+	if path == "" && block != "" {
+		h.mu.Lock()
+		named := h.blocks[block]
+		h.mu.Unlock()
+		if named == nil || named.session == nil {
+			return ""
+		}
+		b = named
+	}
 	if b == nil {
 		return ""
 	}

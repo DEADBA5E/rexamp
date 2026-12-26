@@ -264,3 +264,15 @@ func TestHelpSpellsSortKeys(t *testing.T) {
 		t.Errorf("white letters %q, want each word's key", string(keys))
 	}
 }
+
+func TestCoverHelp(t *testing.T) {
+	for _, cover := range []bool{false, true} {
+		m := &Model{Cover: cover}
+		if got := slices.Contains(m.help().actions, "c cover"); got != cover {
+			t.Errorf("Cover %v: help lists c %v, want %v", cover, got, cover)
+		}
+	}
+	if got := coverHelp.actions[len(coverHelp.actions)-3:]; !slices.Equal(got, []string{"c cover", "scroll zoom", "q quit"}) {
+		t.Errorf("help ends %v, want c before zoom and quit", got)
+	}
+}

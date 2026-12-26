@@ -36,7 +36,9 @@ type Model struct {
 	// ! Loading and Paused describe a track that has no Transport yet.
 	Loading, Paused bool
 	// ! HelpOpen shows every action below the wave. It outlives the track, so the player carries it to the next.
-	HelpOpen      bool
+	HelpOpen bool
+	// ! Cover is set where c opens a cover pane beside the player: in a player block, not the terminal player.
+	Cover         bool
 	Width, Height int
 	zoom          int
 	dragging      bool
