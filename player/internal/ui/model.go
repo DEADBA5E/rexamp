@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"rex-wave/internal/latency"
 	"rex-wave/internal/library"
 )
 
@@ -23,7 +24,9 @@ type Model struct {
 	Message   string
 	Notice    string
 	Playlist  string
-	Shuffle   bool
+	// ! Latency delays the beat flash, spread and glow behind the playhead.
+	Latency *latency.Offset
+	Shuffle bool
 	// ! Loading and Paused describe a track that has no Transport yet.
 	Loading, Paused bool
 	// ! HelpOpen shows every action below the wave. It outlives the track, so the player carries it to the next.
@@ -221,3 +224,6 @@ func (m *Model) key(r rune) (quit bool, err error) {
 	}
 	return false, nil
 }
+
+// ! heard is the moment of the track that is reaching the ears at pos, which the beat flash and glow follow.
+func (m *Model) heard(pos float64) float64 { return pos - m.Latency.Seconds() }

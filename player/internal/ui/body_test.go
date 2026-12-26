@@ -238,14 +238,14 @@ func TestRememberedHaloCellsLiftWithTheFlashAndGlow(t *testing.T) {
 		}
 		before := m.Frame()
 		if name == "flash" {
-			f.pos = 10
-			if m.flash(m.position()) != 1 {
-				t.Fatalf("flash: %v, want a downbeat", m.flash(m.position()))
+			m.Latency = lateBy(180)
+			if m.flash(m.heard(m.position())) != 1 {
+				t.Fatalf("flash: %v, want a downbeat", m.flash(m.heard(m.position())))
 			}
 		} else {
 			f.playing = true
-			if m.glow(m.position()) < 0.5 {
-				t.Fatalf("glow: %v, want a crest", m.glow(m.position()))
+			if m.glow(m.heard(m.position())) < 0.5 {
+				t.Fatalf("glow: %v, want a crest", m.glow(m.heard(m.position())))
 			}
 		}
 		after := m.Frame()

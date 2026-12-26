@@ -11,8 +11,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"rex-wave/internal/audio"
 	"rex-wave/internal/audiod"
 	"rex-wave/internal/control"
+	"rex-wave/internal/latency"
 	"rex-wave/internal/library"
 	"rex-wave/internal/ui"
 	"rex-wave/internal/wave"
@@ -90,7 +92,7 @@ func (s *session) open(ctx context.Context, path string) error {
 	}
 	s.path, s.sounding = path, false
 	s.playing.Store(path)
-	s.model = &ui.Model{Track: track, Playlist: s.queue.Name, Loading: true, Paused: s.resume.paused, HelpOpen: s.model.HelpOpen, Shuffle: s.shuffle.on, Width: s.model.Width, Height: s.model.Height}
+	s.model = &ui.Model{Track: track, Playlist: s.queue.Name, Loading: true, Paused: s.resume.paused, HelpOpen: s.model.HelpOpen, Shuffle: s.shuffle.on, Width: s.model.Width, Height: s.model.Height, Latency: s.model.Latency}
 	ctx, s.stop = context.WithCancel(ctx)
 	o := audiod.OpenOptions{Wave: track.Wave == nil, Attach: s.reattach, Title: track.Title, Artist: track.Artist}
 	s.reattach = false
@@ -295,6 +297,16 @@ func (s *session) tick(ctx context.Context) error {
 	return s.step(ctx, 1)
 }
 
+// ! outputLatency delays the beat flash of every player this process opens. It stays nil, an offset of zero, unless
+// ! main watches the output.
+var outputLatency *latency.Offset
+
+// ! watchLatency follows the default output's delay, with the output's own buffering, until ctx ends.
+func watchLatency(ctx context.Context) {
+	outputLatency = latency.New(latency.System(), audio.Queued.Seconds())
+	go outputLatency.Watch(ctx)
+}
+
 func newSession(dbPath string, audio backend, id string) *session {
 	s := &session{
 		dbPath:   dbPath,
@@ -303,7 +315,7 @@ func newSession(dbPath string, audio backend, id string) *session {
 		reattach: id != "",
 		ready:    make(chan decoded),
 		shuffle:  newShuffle(),
-		model:    &ui.Model{Track: &library.Track{Title: "Choose a file to play"}},
+		model:    &ui.Model{Track: &library.Track{Title: "Choose a file to play"}, Latency: outputLatency},
 	}
 	s.playing.Store("")
 	return s

@@ -124,7 +124,8 @@ func (m *Model) Frame() Frame {
 
 	main := rows[l.main : l.main+l.mainRows]
 	if m.Track.Wave != nil {
-		m.wave(main, start, perColumn, head, m.flash(pos), m.spread(pos), m.glow(pos))
+		heard := m.heard(pos)
+		m.wave(main, start, perColumn, head, m.flash(heard), m.spread(heard), m.glow(heard))
 	}
 	m.downbeats(main, start, perColumn)
 	for _, row := range main {
