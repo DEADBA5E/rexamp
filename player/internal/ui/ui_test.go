@@ -240,13 +240,22 @@ func BenchmarkRender(b *testing.B) {
 }
 
 // BenchmarkRenderPlaying moves the playhead every frame through a zoomed hour, so the main view is read again each time.
+// With a beat every tenth of a second, every frame flashes.
 func BenchmarkRenderPlaying(b *testing.B) {
 	w := percussive(3600)
-	f := &fakeTransport{pos: 1800, total: w.Duration(), playing: true}
-	m := &Model{Width: 200, Height: 50, Transport: f, Track: &library.Track{Title: "t", Wave: w}, zoom: 3}
-	for b.Loop() {
-		f.pos += 1.0 / 30
-		m.Render()
+	var grid []library.Beat
+	for i := range 36000 {
+		grid = append(grid, library.Beat{Bar: i%4 + 1, Time: float64(i) / 10})
+	}
+	for name, beats := range map[string][]library.Beat{"no grid": nil, "flashing": grid} {
+		b.Run(name, func(b *testing.B) {
+			f := &fakeTransport{pos: 1800, total: w.Duration(), playing: true}
+			m := &Model{Width: 200, Height: 50, Transport: f, Track: &library.Track{Title: "t", Wave: w, Beats: beats}, zoom: 3}
+			for b.Loop() {
+				f.pos += 1.0 / 30
+				m.Render()
+			}
+		})
 	}
 }
 

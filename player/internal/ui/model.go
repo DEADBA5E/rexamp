@@ -38,6 +38,7 @@ type Model struct {
 	overviewRead  reading
 	still         still
 	fits          fits
+	grid          beatGrid
 	// ! back is where playback was before the seeks of the last backWindow, which b returns to until backUntil.
 	back      float64
 	backUntil time.Time

@@ -135,7 +135,7 @@ func TestHaloRecedesInTheSameHue(t *testing.T) {
 	for g := range grounds {
 		for m := 1; m < masks; m++ {
 			for _, x := range []int{1, 5} { // played, then ahead
-				tn := toneAt(x, 3)
+				tn := toneAt(x, 3, 0, 6)
 				body, ring := painted(&p, m, tn, g), painted(&p, m|halo, tn, g)
 				if b, r := contrast(body.l, g), contrast(ring.l, g); r > 0.9*b || r < -0.01 {
 					t.Errorf("ground %d mask %d column %d: halo contrast %v against body %v", g, m, x, r, b)
@@ -147,7 +147,7 @@ func TestHaloRecedesInTheSameHue(t *testing.T) {
 					t.Errorf("ground %d mask %d column %d: halo relative chroma %v against body %v", g, m, x, ring.swatch().rel, body.swatch().rel)
 				}
 			}
-			ahead, played := painted(&p, m|halo, toneAt(5, 3), g), painted(&p, m|halo, toneAt(1, 3), g)
+			ahead, played := painted(&p, m|halo, toneAt(5, 3, 0, 6), g), painted(&p, m|halo, toneAt(1, 3, 0, 6), g)
 			if a, b := contrast(ahead.l, g), contrast(played.l, g); b > 0.85*a {
 				t.Errorf("ground %d mask %d: played halo contrast %v against %v ahead", g, m, b, a)
 			}
@@ -167,5 +167,63 @@ func TestEdgeCellsStayPlainAcrossTheBody(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// On each ground the flash raises the halo's contrast, toward the ink's peak and never past it, so on a light
+// background it deepens it without taking it toward black.
+func TestHaloLiftsWithTheFlash(t *testing.T) {
+	p := mix(column(90, 60, 40))
+	for g := range grounds {
+		for m := 1; m < masks; m++ {
+			peak := p[g][m].peak
+			for _, x := range []int{1, 5} { // played, then ahead
+				a := contrast(painted(&p, m|halo, toneAt(x, 3, 0, 6), g).l, g)
+				if b := contrast(painted(&p, m|halo, toneAt(x, 3, 1, 6), g).l, g); b <= a+0.02 || b > max(a, peak)+0.01 {
+					t.Errorf("ground %d mask %d column %d: flashed halo contrast %v against %v, peak %v", g, m, x, b, a, peak)
+				}
+			}
+		}
+	}
+}
+
+// haloCells returns where the main wave of m holds the halo, shaped but not painted.
+func haloCells(m *Model) map[[2]int]bool {
+	l := m.layout()
+	rows := blank(m.Width, l.mainRows)
+	start, perColumn := m.window()
+	m.mirrored(rows, start, perColumn)
+	out := map[[2]int]bool{}
+	for y, row := range rows {
+		for x, c := range row {
+			if c.fg&halo != 0 || c.bg&halo != 0 {
+				out[[2]int{l.main + y, x}] = true
+			}
+		}
+	}
+	return out
+}
+
+// The fitted cells are remembered by their samples, before any color, so a frame that fits none still lights them.
+func TestRememberedHaloCellsLiftWithTheFlash(t *testing.T) {
+	m, f := beatModel(10.18, true)
+	halos := haloCells(m)
+	if len(halos) == 0 {
+		t.Fatal("the wave holds no halo")
+	}
+	before := m.Frame()
+	f.pos = 10
+	if m.flash(m.position()) != 1 {
+		t.Fatalf("flash: %v, want a downbeat", m.flash(m.position()))
+	}
+	after := m.Frame()
+	lifted := 0
+	for at := range halos {
+		if before[at[0]][at[1]].fg != after[at[0]][at[1]].fg {
+			lifted++
+		}
+	}
+	if lifted == 0 {
+		t.Errorf("none of %d halo cells changed color", len(halos))
 	}
 }
