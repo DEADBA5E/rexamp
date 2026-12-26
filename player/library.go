@@ -320,7 +320,7 @@ func (b *browser) apply(c command) error {
 	return b.play(pick)
 }
 
-func (h *host) browse(ctx context.Context, bl *block, dbPath, playlist string) error {
+func (h *host) browse(ctx context.Context, bl *block, dbPath, playlist, view string) error {
 	b := &browser{host: h, block: bl, table: &ui.Table{}, path: dbPath}
 	defer h.carry(bl, nil, false)
 	tick := time.NewTicker(time.Second / 4)
@@ -329,14 +329,18 @@ func (h *host) browse(ctx context.Context, bl *block, dbPath, playlist string) e
 	if failed == nil && playlist != "" && !b.table.Show(playlist) {
 		failed = fmt.Errorf("there is no playlist called %s", playlist)
 	}
+	if last, ok := restored[ui.TableView](view); ok {
+		b.table.Restore(last)
+	}
 	for {
 		if failed != nil {
 			b.table.Message = failed.Error()
 			failed = nil
 		}
 		b.table.Playing, b.table.Position, b.table.Paused = h.playing()
+		frame := b.table.Frame()
 		list := b.table.Playlist()
-		now := status{Path: b.path, Title: filepath.Base(b.path), Playlist: list.ID}
+		now := status{Path: b.path, Title: filepath.Base(b.path), Playlist: list.ID, View: saved(b.table.Saved())}
 		if list.ID != "" {
 			now.Title = list.Name + " - " + now.Title
 		}
@@ -344,7 +348,7 @@ func (h *host) browse(ctx context.Context, bl *block, dbPath, playlist string) e
 			now.Playlist, now.Title = library.ArchiveID, library.ArchiveName+" - "+now.Title
 		}
 		bl.browsing.Store(browsing{path: b.path, list: now.Playlist, decided: library.Picks(list.Name) || b.table.InArchive()})
-		if err := bl.paint(b.table.Frame(), now); err != nil {
+		if err := bl.paint(frame, now); err != nil {
 			return err
 		}
 		select {

@@ -99,6 +99,7 @@ local function receive(line)
         block.state.path, block.state.position, block.state.playing = status.path, status.position, status.playing
         block.state.queue, block.state.shuffle = status.queue, status.shuffle
       end
+      block.state.view = status.view
     end
     block.state.title = status.title
     block:set_title(status.title)
@@ -169,10 +170,10 @@ revive = function()
   for _, block in pairs(blocks) do
     if block.cache.error then
       block.cache.error = nil
-      send(block, block.cache.library and { start = true, library = block.state.library or "", playlist = block.state.playlist, tree = block.cache.tree, folded = block.state.folded } or { start = true })
+      send(block, block.cache.library and { start = true, library = block.state.library or "", playlist = block.state.playlist, tree = block.cache.tree, folded = block.state.folded, view = block.state.view } or { start = true })
       if block.cache.width then send(block, { size = { block.cache.width, block.cache.height } }) end
       if block.state.path then
-        send(block, { open = block.state.path, queue = block.state.queue, at = block.state.position or 0, paused = not block.state.playing, shuffle = block.state.shuffle })
+        send(block, { open = block.state.path, queue = block.state.queue, at = block.state.position or 0, paused = not block.state.playing, view = block.state.view, shuffle = block.state.shuffle })
       end
     end
   end
@@ -213,7 +214,7 @@ local player = rex.block_type({
     blocks[self.id] = self
     self.cache.rows = {}
     if self.state.path then
-      send(self, { start = true, open = self.state.path, queue = self.state.queue, at = self.state.position or 0, paused = true, shuffle = self.state.shuffle })
+      send(self, { start = true, open = self.state.path, queue = self.state.queue, at = self.state.position or 0, paused = true, view = self.state.view, shuffle = self.state.shuffle })
     elseif self.options.path then
       send(self, { start = true, open = self.options.path })
     else
@@ -380,6 +381,7 @@ local library = rex.block_type({
       start = true,
       library = self.state.library or self.options.path or "",
       playlist = self.state.playlist or self.options.playlist,
+      view = self.state.view,
     })
   end,
   draw = draw,
@@ -396,7 +398,7 @@ local tree = rex.block_type({
   create = function(self)
     blocks[self.id] = self
     self.cache.rows, self.cache.library, self.cache.tree = {}, true, true
-    send(self, { start = true, library = self.state.library or self.options.path or "", tree = true, folded = self.state.folded })
+    send(self, { start = true, library = self.state.library or self.options.path or "", tree = true, folded = self.state.folded, view = self.state.view })
   end,
   draw = draw,
   close = close,

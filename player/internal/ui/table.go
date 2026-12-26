@@ -23,6 +23,9 @@ const (
 	ByTime   Sort = 'd'
 )
 
+// ! sortKeys are the keys that sort a table, one for each Sort.
+const sortKeys = "obktad"
+
 const (
 	keyTab    = 9
 	keyEscape = 27
@@ -708,7 +711,7 @@ func (t *Table) key(r rune) (action Action, err error) {
 		}
 	case t.prompt == findPrompt && r >= ' ':
 		t.search(t.filter + string(r))
-	case strings.ContainsRune("obktad", r):
+	case strings.ContainsRune(sortKeys, r):
 		t.Sort(Sort(r))
 	default:
 		return t.command(r)

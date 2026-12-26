@@ -41,6 +41,7 @@ type hostMessage struct {
 	Seek     *float64      `json:"seek"`
 	Toggle   bool          `json:"toggle"`
 	Playing  *bool         `json:"playing"`
+	View     string        `json:"view"`
 	Shuffle  *bool         `json:"shuffle"`
 }
 
@@ -53,6 +54,21 @@ type status struct {
 	Queue    library.Queue `json:"queue"`
 	Shuffle  bool          `json:"shuffle"`
 	Folded   string        `json:"folded"`
+	View     string        `json:"view,omitempty"` // ! a JSON object from the ui package, which Rex keeps for a restart
+}
+
+// ! saved encodes a block's view for its status.
+func saved(view any) string {
+	text, err := json.Marshal(view)
+	if err != nil {
+		return ""
+	}
+	return string(text)
+}
+
+// ! restored decodes a view that saved encoded. It is false when there is none, or it can't be read.
+func restored[T any](text string) (view T, ok bool) {
+	return view, text != "" && json.Unmarshal([]byte(text), &view) == nil
 }
 
 type blockMessage struct {
@@ -115,7 +131,7 @@ func (b *block) receive(m hostMessage) {
 		deliver(b.done, b.sizes, size{m.Size[0], m.Size[1]})
 	}
 	if m.Open != "" || m.Seek != nil || m.Toggle || m.Playing != nil || m.Shuffle != nil {
-		deliver(b.done, b.commands, command{Open: m.Open, Queue: m.Queue, From: resume{at: m.At, paused: m.Paused}, Seek: m.Seek, Toggle: m.Toggle, Playing: m.Playing, Shuffle: m.Shuffle})
+		deliver(b.done, b.commands, command{Open: m.Open, Queue: m.Queue, From: resume{at: m.At, paused: m.Paused}, Seek: m.Seek, Toggle: m.Toggle, Playing: m.Playing, View: m.View, Shuffle: m.Shuffle})
 	}
 	if kind, ok := mouseKinds[m.Mouse]; ok {
 		deliver(b.done, b.events, ui.Event{Kind: kind, Shift: m.Shift, X: m.X, Y: m.Y})
@@ -128,7 +144,7 @@ func (b *block) receive(m hostMessage) {
 }
 
 func (b *block) Show(s *session) error {
-	now := status{Path: s.path, Title: s.model.Track.Title, Queue: s.queue, Shuffle: s.shuffle.on, Playing: s.model.Playing()}
+	now := status{Path: s.path, Title: s.model.Track.Title, Queue: s.queue, Shuffle: s.shuffle.on, Playing: s.model.Playing(), View: saved(s.model.Saved())}
 	if s.player != nil {
 		now.Position = math.Floor(s.player.Position())
 	} else {
@@ -234,13 +250,13 @@ func (h *host) start(ctx context.Context, m hostMessage) *block {
 		id: id, send: h.send, done: ctx.Done(), stop: stop,
 		inbox: make(chan hostMessage, 64), events: make(chan ui.Event), sizes: make(chan size), commands: make(chan command),
 	}
-	run := func() error { return h.browse(ctx, b, *m.Library, m.Playlist) }
+	run := func() error { return h.browse(ctx, b, *m.Library, m.Playlist, m.View) }
 	if m.Library == nil {
 		b.session = newSession(h.dbPath, h.audio, id)
 		run = func() error { return h.play(ctx, server, b) }
 	}
 	if m.Tree {
-		run = func() error { return h.browseTree(ctx, b, *m.Library, m.Folded) }
+		run = func() error { return h.browseTree(ctx, b, *m.Library, m.Folded, m.View) }
 	}
 	h.blocks[id] = b
 	go b.pump()
