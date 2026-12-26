@@ -3,6 +3,7 @@ package wave
 import (
 	"encoding/binary"
 	"math"
+	"sync"
 )
 
 const DetailRate = 150
@@ -11,6 +12,9 @@ type Wave struct {
 	Bands [][3]uint8
 	Rate  float64
 	peak  float64
+
+	once sync.Once
+	sums [][3]float64 // sums[i] is the total of Bands[:i], for Spans
 }
 
 func New(bands [][3]uint8, rate float64) *Wave {
@@ -97,4 +101,47 @@ func (w *Wave) Loudest(span float64) float64 {
 		loudest = max(loudest, c[0], c[1], c[2])
 	}
 	return loudest
+}
+
+// ! Spans reads n windows of the wave, each width seconds wide and centered on start+(i+0.5)*step, and returns what
+// ! Column would for each. It reads each entry at most once whatever the width, from running sums and running
+// ! maxima, so a wide window costs no more than a narrow one.
+func (w *Wave) Spans(start, step, width float64, n int) [][3]float64 {
+	w.once.Do(func() {
+		w.sums = make([][3]float64, len(w.Bands)+1)
+		for i, entry := range w.Bands {
+			for b, v := range entry {
+				w.sums[i+1][b] = w.sums[i][b] + float64(v)
+			}
+		}
+	})
+	out := make([][3]float64, n)
+	// For each band, the entries that could still be the window's maximum, loudest first.
+	var queues [3][]int
+	next := 0
+	for i := range out {
+		center := start + (float64(i)+0.5)*step
+		first := max(0, int((center-width/2)*w.Rate))
+		last := min(len(w.Bands), max(first+1, int((center+width/2)*w.Rate)))
+		if first >= last {
+			continue
+		}
+		for next = max(next, first); next < last; next++ {
+			for b := range queues {
+				q := queues[b]
+				for len(q) > 0 && w.Bands[q[len(q)-1]][b] <= w.Bands[next][b] {
+					q = q[:len(q)-1]
+				}
+				queues[b] = append(q, next)
+			}
+		}
+		for b := range queues {
+			for queues[b][0] < first {
+				queues[b] = queues[b][1:]
+			}
+			mean := (w.sums[last][b] - w.sums[first][b]) / float64(last-first)
+			out[i][b] = (mean + float64(w.Bands[queues[b][0]][b])) / 2 / w.peak
+		}
+	}
+	return out
 }
