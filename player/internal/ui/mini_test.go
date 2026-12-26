@@ -29,3 +29,17 @@ func TestDrawMini(t *testing.T) {
 		})
 	}
 }
+
+func TestDrawFlat(t *testing.T) {
+	row := make([]cell, 6)
+	drawFlat(row, -1)
+	for x, c := range row {
+		if c.ch != '─' || c.fg != faint {
+			t.Fatalf("cell %d = %q %06x, want a faint line", x, c.ch, c.fg)
+		}
+	}
+	drawFlat(row, 2)
+	if row[2].ch != '┃' || row[2].fg != red || row[1].ch != '─' {
+		t.Fatalf("playhead at 2: got %q %q", row[1].ch, row[2].ch)
+	}
+}
