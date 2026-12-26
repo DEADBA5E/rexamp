@@ -337,6 +337,7 @@ type command struct {
 	Skip    bool
 	Show    string
 	Play    bool
+	View    string // ! how to show the track that Open starts, from a status before a restart
 	// ! Shuffle is nil when the command leaves shuffle as it is.
 	Shuffle *bool
 	// ! Step is 1 for the next track and -1 for the previous, from the media controls.
@@ -358,7 +359,12 @@ func (s *session) apply(ctx context.Context, c command) error {
 	case c.Open != "":
 		s.resume, s.queue = c.From, c.Queue
 		s.shuffle.reset(c.Open)
-		return s.open(ctx, c.Open)
+		if err := s.open(ctx, c.Open); err != nil {
+			return err
+		}
+		if view, ok := restored[ui.PlayerView](c.View); ok {
+			s.model.Restore(view)
+		}
 	case c.Skip:
 		return s.skip(ctx)
 	case c.Step != 0:

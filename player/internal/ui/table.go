@@ -23,6 +23,9 @@ const (
 	ByTime   Sort = 'd'
 )
 
+// ! sortKeys are the keys that sort a table, one for each Sort.
+const sortKeys = "obktad"
+
 const (
 	keyTab    = 9
 	keyEscape = 27
@@ -115,6 +118,7 @@ type Table struct {
 	cursor, offset           int
 	indexing                 bool
 	aim                      aim
+	pinned                   *tablePin
 	pressed, over            int
 	dragging                 bool
 	playingPath, playingID   string
@@ -214,7 +218,7 @@ func (t *Table) nextSet() Pick {
 func (t *Table) Advance() { t.move(1) }
 
 func (t *Table) Select(first, count int) {
-	t.marked = nil
+	t.marked, t.pinned = nil, nil
 	for i := range count {
 		if count > 1 {
 			t.mark(first + i + 1)
@@ -495,7 +499,7 @@ func (t *Table) move(delta int) {
 
 func (t *Table) pick(list int) {
 	t.list = list
-	t.offset = 0
+	t.offset, t.pinned = 0, nil
 	t.refresh()
 }
 
@@ -506,7 +510,7 @@ func (t *Table) search(text string) {
 }
 
 func (t *Table) Handle(e Event) Action {
-	t.Message, t.Notice = "", ""
+	t.Message, t.Notice, t.pinned = "", "", nil
 	action, err := t.handle(e)
 	if err != nil {
 		t.Message = err.Error()
@@ -710,7 +714,7 @@ func (t *Table) key(r rune) (action Action, err error) {
 		}
 	case t.prompt == findPrompt && r >= ' ':
 		t.search(t.filter + string(r))
-	case strings.ContainsRune("obktad", r):
+	case strings.ContainsRune(sortKeys, r):
 		t.Sort(Sort(r))
 	default:
 		return t.command(r)
@@ -875,8 +879,7 @@ func (t *Table) Frame() Frame {
 		}
 		return rows
 	}
-	t.offset = max(0, min(t.offset, t.cursor, len(t.shown)-t.rows()))
-	t.offset = max(t.offset, t.cursor-t.rows()+1)
+	t.scroll()
 
 	for _, tab := range t.tabs() {
 		tint := gray
