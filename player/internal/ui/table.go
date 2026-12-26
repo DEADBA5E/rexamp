@@ -744,6 +744,8 @@ func (t *Table) command(r rune) (action Action, err error) {
 	case 'E':
 		t.view = (t.view + 1) % 3
 		t.refreshInPlace()
+	case 'g':
+		t.goToPlaying()
 	case 'u':
 		action.Undo = true
 	case keyBackspace:
@@ -766,6 +768,24 @@ func (t *Table) playingTrack() string {
 		}
 	}
 	return t.playingID
+}
+
+// ! goToPlaying selects the playing track, centering it if its row is off screen.
+func (t *Table) goToPlaying() {
+	if t.Playing == "" {
+		t.Notice = "Nothing is playing"
+		return
+	}
+	playing := t.playingTrack()
+	at := slices.IndexFunc(t.shown, func(r tableRow) bool { return r.ID == playing })
+	if at < 0 {
+		t.Notice = "The playing track isn't in this view"
+		return
+	}
+	t.cursor = at
+	if at < t.offset || at >= t.offset+t.rows() {
+		t.offset = at - t.rows()/2
+	}
 }
 
 type tab struct {
@@ -942,11 +962,11 @@ func (t *Table) footer() (string, color) {
 	case len(t.marked) > 0:
 		return tracks(len(t.marked)) + " marked: drag, y copy, esc clear", white
 	case t.view == library.Archived:
-		return "Only archived tracks  ↵ play  space pause  e restore  E show everything", white
+		return "Only archived tracks  ↵ play  space pause  g go to playing  e restore  E show everything", white
 	case t.view == library.Everything:
-		return "Archived tracks too  ↵ play  space pause  e archive or restore  E hide archived", white
+		return "Archived tracks too  ↵ play  space pause  g go to playing  e archive or restore  E hide archived", white
 	case t.Playlist().ID == "":
-		return "↵ play  space pause  s star  S best  e archive  E view  b k t a d o sort  / find  ⇥ playlist  x mark  y copy  n new playlist  q", faint
+		return "↵ play  space pause  g go to playing  s star  S best  e archive  E view  b k t a d o sort  / find  ⇥ playlist  x mark  y copy  n new playlist  q", faint
 	}
-	return "↵ play  space pause  s star  S best  e archive  . next set  E view  ⇧↑↓ move  x mark  y copy  v paste  ⌫ remove  ^z undo  w open beside  n new", faint
+	return "↵ play  space pause  g go to playing  s star  S best  e archive  . next set  E view  ⇧↑↓ move  x mark  y copy  v paste  ⌫ remove  ^z undo  w open beside  n new", faint
 }
