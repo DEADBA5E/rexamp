@@ -101,7 +101,7 @@ func TestStarMovesOn(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			path := testLibrary(t)
-			player := &block{id: "player", session: newSession("", nil), commands: make(chan command, 4)}
+			player := &block{id: "player", session: newSession("", nil, ""), commands: make(chan command, 4)}
 			if tt.playing != "" {
 				player.session.playing.Store(filepath.Join(filepath.Dir(path), tt.playing))
 			}

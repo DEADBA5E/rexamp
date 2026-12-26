@@ -38,7 +38,7 @@ rex block new noah.wave.library '{"path":"/music/library.cdb"}'
 rex block new noah.wave.tree '{"path":"/music/library.cdb"}'
 ```
 
-1. **Blocks.** `rex/wave.lua` tells Rex about the three blocks. All of them talk to one background program, `wave serve`, which plays the sound.
+1. **Blocks.** `rex/wave.lua` tells Rex about the three blocks. All of them talk to one background program, `wave serve`, which draws them. It starts `wave audio`, which plays the sound and keeps playing for a few seconds when `wave serve` stops, so a restarted `wave serve` takes the music over without a gap. `wave -inprocess serve` plays in `wave serve` itself.
 2. **Audio.** `ffmpeg` decodes the file, so any format it knows will play.
 3. **Waveform.** If a `.cdb` library above the file lists it, the waveform, beats, cues and phrases come from there. Otherwise the waveform is computed from the audio.
 4. **Library.** The library block lists a `.cdb` file's tracks and sorts them by BPM or key. Drag tracks between blocks to build a playlist. Changes are saved straight away.
@@ -54,8 +54,10 @@ Tested on Rex `1.1.0-preview.4`; its Lua plugin API is not documented yet. A lib
 
 ## Development
 
+`wave audio` keeps running across rebuilds. Changing `internal/audio` or the protocol in `internal/audiod` means raising `audiod.Version`, so the next `wave serve` replaces it, or stopping it with `pkill -f 'wave audio'`.
+
 ```sh
 go test ./...
 go build -o wave .
-pkill -f 'wave serve'   # then press a key in a pane to load the new build
+pkill -f 'wave serve'   # the plugin restarts it with the new build, and the music plays on
 ```
