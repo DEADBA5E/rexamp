@@ -1,0 +1,213 @@
+-- ! ~/.config/rex/foobar2000.lua is a link to this file, and the binary is built one folder above it.
+local binary = rex.fs.realpath(rex.fs.script_dir() .. "/foobar2000.lua"):match("^(.*)/rex/[^/]*$") .. "/foobar2000"
+local blocks, waiting, styles = {}, {}, {}
+local helper, starting, partial = nil, false, ""
+
+-- ! The helper sends colours as "#dark|#light", and an empty one for the terminal's own.
+local function themed(color)
+  local dark, light = color:match("^(#%x+)|(#%x+)$")
+  return dark and { light = light, dark = dark } or nil
+end
+
+local function style(foreground, background)
+  local key = foreground .. " " .. background
+  if not styles[key] then
+    styles[key] = rex.tui.style({ fg = themed(foreground), bg = themed(background) })
+  end
+  return styles[key]
+end
+
+local function receive(line)
+  local message = rex.json.decode(line)
+  local block = blocks[message.block]
+  if not block then return end
+  if message.height then block.cache.rows = {} end
+  for y, runs in pairs(message.rows or {}) do
+    local spans = {}
+    for i, run in ipairs(runs) do spans[i] = style(run[2], run[3])(run[1]) end
+    block.cache.rows[tonumber(y)] = spans
+  end
+  if message.status then
+    block.cache.status = message.status
+    local title = block.cache.view == "controls" and message.status.title or block.cache.name
+    if block.cache.title ~= title then
+      block.cache.title = title
+      block:set_title(title)
+    end
+  end
+  if message.rows or message.height then block:redraw() end
+end
+
+local function fail(text)
+  for _, block in pairs(blocks) do
+    block.cache.error = text
+    block:redraw()
+  end
+end
+
+-- ! Rex kills a process when the callback that started it returns, and block
+-- ! callbacks run one at a time, so one plugin-level callback waits on it.
+local function run()
+  local process, problem = rex.exec.start({ binary, "serve" }, {
+    stdin = true,
+    timeout = 10 * 365 * 24 * 3600, -- ! the default stops the player after 30 s
+    env = { PATH = rex.exec.login_path() },
+    stdout = function(chunk)
+      partial = partial .. chunk
+      while true do
+        local stop = partial:find("\n", 1, true)
+        if not stop then break end
+        local line = partial:sub(1, stop - 1)
+        partial = partial:sub(stop + 1)
+        local ok, err = pcall(receive, line)
+        if not ok then rex.log("warn", "foobar2000: " .. tostring(err)) end
+      end
+    end,
+  })
+  starting = false
+  if not process then
+    fail("Could not start " .. binary .. ": " .. tostring(problem))
+    return
+  end
+  helper, partial = process, ""
+  for _, line in ipairs(waiting) do process:write(line) end
+  waiting = {}
+  local result = process:wait()
+  helper = nil
+  fail("foobar2000 stopped (" .. tostring(result and result.code) .. "). Press any key to restart it.")
+end
+
+local function send(block, message)
+  message.block = block.id
+  local line = rex.json.encode(message) .. "\n"
+  if helper and helper:write(line) then return end
+  waiting[#waiting + 1] = line
+  if not starting then
+    starting = true
+    rex.after(0.01, run)
+  end
+end
+
+local function revive()
+  for _, block in pairs(blocks) do
+    if block.cache.error then
+      block.cache.error = nil
+      send(block, { view = block.cache.view })
+      if block.cache.width then send(block, { size = { block.cache.width, block.cache.height } }) end
+    end
+  end
+end
+
+local function draw(self, frame)
+  if frame.width ~= self.cache.width or frame.height ~= self.cache.height then
+    self.cache.width, self.cache.height = frame.width, frame.height
+    send(self, { size = { frame.width, frame.height } })
+  end
+  if self.cache.error then
+    frame:print(1, 1, self.cache.error)
+    return
+  end
+  for y = 1, frame.height do
+    local spans = self.cache.rows[y]
+    if spans then frame:print(1, y, table.unpack(spans)) end
+  end
+end
+
+local function close(self)
+  if blocks[self.id] then
+    blocks[self.id] = nil
+    send(self, { close = true })
+  end
+end
+
+local function press(self, key)
+  revive()
+  send(self, { key = key })
+end
+
+local function mouse(self, event)
+  local kind = event.kind
+  if kind == "wheel" then
+    if (event.dy or 0) == 0 then return end
+    kind = event.dy < 0 and "wheelup" or "wheeldown"
+  elseif kind == "press" and event.button ~= "left" then
+    return
+  end
+  send(self, { mouse = kind, x = event.x - 1, y = event.y - 1 })
+end
+
+local named = {
+  "left", "right", "up", "down", "home", "end", "pageup", "pagedown",
+  "enter", "tab", "escape", "backspace", "delete", "space", "shift+up", "shift+down", "shift+tab",
+}
+
+local function foobar(view, title, description)
+  local kind = rex.block_type({
+    name = "noah.foobar." .. view,
+    title = title,
+    description = description,
+    options = { path = "string?" },
+    repeats = { "up", "down", "left", "right", "pageup", "pagedown", "backspace", "shift+up", "shift+down", "[", "]" },
+    create = function(self)
+      blocks[self.id] = self
+      self.cache.rows, self.cache.view, self.cache.name = {}, view, title
+      send(self, { view = view })
+      -- ! Rex creates the block again after a restart, which must not replace the playlist or make noise.
+      if self.options.path and not self.state.opened then
+        self.state.opened = true
+        send(self, { open = self.options.path })
+      end
+    end,
+    draw = draw,
+    close = close,
+  })
+  kind.on.mouse = mouse
+
+  local function bind(key)
+    kind.keys[key] = function(self) press(self, key) end
+  end
+  for _, key in ipairs(named) do bind(key) end
+  for _, key in ipairs({ "a", "n", "u", "w" }) do bind("ctrl+" .. key) end
+  -- ! Lua blocks have no catch-all key handler, so each character is bound.
+  for key in ("abcdefghijklmnopqrstuvwxyz0123456789[]\\-=,./'&()!#_~+"):gmatch(".") do bind(key) end
+  for key in ("abcdefghijklmnopqrstuvwxyz"):gmatch(".") do bind("shift+" .. key) end
+
+  local function method(name, about, args, message)
+    kind.methods[name] = {
+      description = about,
+      args = args,
+      run = function(self, given)
+        revive()
+        send(self, message(given or {}))
+        return {}
+      end,
+    }
+  end
+  method("open", "Plays a file, folder or .m3u playlist in a playlist of its own. The first folder becomes the library.",
+    { path = "string", paused = "boolean?" }, function(a) return { open = a.path, paused = a.paused } end)
+  method("add", "Adds a file, folder or .m3u playlist to the end of the playlist on the screen.",
+    { path = "string" }, function(a) return { add = a.path } end)
+  method("seek", "Moves to a time, in seconds.", { seconds = "number" }, function(a) return { seek = a.seconds } end)
+  method("volume", "Sets the volume in dB, from -100 to 0.", { db = "number" },
+    function(a) return { volume = a.db } end)
+  method("key", "Presses a key in this block, such as x, space or ctrl+n.", { key = "string" },
+    function(a) return { key = a.key } end)
+  for name, about in pairs({
+    play = "Plays, and does nothing if it is already playing.",
+    pause = "Pauses, and does nothing if it is not playing.",
+    stop = "Stops playback.",
+    next = "Goes to the next track.",
+    previous = "Goes to the previous track.",
+  }) do
+    method(name, about, nil, function() return { ["do"] = name } end)
+  end
+  kind.methods.status = {
+    description = "Returns the track, the position and whether it is playing.",
+    run = function(self) return self.cache.status or {} end,
+  }
+end
+
+foobar("controls", "foobar2000", "foobar2000's toolbar, seek bar and status bar.")
+foobar("albums", "foobar2000 Album List", "The library as a tree, by artist, album, genre or folder.")
+foobar("playlist", "foobar2000 Playlist", "Playlists in tabs, with their tracks grouped by album.")
+foobar("properties", "foobar2000 Properties", "Tags and details of the chosen track.")
