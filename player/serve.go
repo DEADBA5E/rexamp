@@ -205,6 +205,7 @@ type host struct {
 	carried   *carried
 	clipboard []library.Entry
 	expected  command
+	written   map[string]time.Time // ! the modification time of each library after this process last changed it
 }
 
 func (h *host) receive(ctx context.Context, m hostMessage) {
@@ -253,6 +254,7 @@ func (h *host) start(ctx context.Context, m hostMessage) *block {
 	run := func() error { return h.browse(ctx, b, *m.Library, m.Playlist, m.View) }
 	if m.Library == nil {
 		b.session = newSession(h.dbPath, h.audio, id)
+		b.session.wrote = h.wrote
 		run = func() error { return h.play(ctx, server, b) }
 	}
 	if m.Tree {

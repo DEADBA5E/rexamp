@@ -64,6 +64,8 @@ type session struct {
 	queue    library.Queue
 	shuffle  shuffle
 	sounding bool
+	// ! wrote, if set, is told of each change the player makes to a library.
+	wrote func(path string)
 }
 
 type resume struct {
@@ -242,7 +244,9 @@ func (s *session) decide(ctx context.Context, has func(library.Entry) bool, set 
 	if err != nil {
 		return err
 	}
-	if err := set(ctx, db, []library.Entry{track}, !has(track)); err != nil || has(track) {
+	err = set(ctx, db, []library.Entry{track}, !has(track))
+	s.changed(db)
+	if err != nil || has(track) {
 		return err
 	}
 	return s.skip(ctx)
@@ -254,11 +258,18 @@ func (s *session) undo(ctx context.Context) error {
 		return errNotListed
 	}
 	undone, err := library.Undo(ctx, db)
+	s.changed(db)
 	if err != nil {
 		return err
 	}
 	s.model.Notice = undone.String()
 	return nil
+}
+
+func (s *session) changed(db string) {
+	if s.wrote != nil {
+		s.wrote(db)
+	}
 }
 
 // ! skip goes to the next track without starting playback that was paused.

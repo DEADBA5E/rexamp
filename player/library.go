@@ -65,12 +65,66 @@ func (h *host) carriedTo(b *block, take bool) (entries []library.Entry, released
 	return c.entries, released
 }
 
+// ! A reload reads every track of a library, so changes from outside this process are coalesced: a block reloads once
+// ! the file has been quiet for reloadQuiet, and at least every reloadEvery while it keeps changing.
+const (
+	reloadQuiet = 3 * time.Second
+	reloadEvery = 10 * time.Second
+)
+
+// ! libraryFile is the library file a block shows, and when the block first saw a change to it that it has not loaded.
+type libraryFile struct {
+	loaded  os.FileInfo
+	waiting time.Time
+}
+
+// ! due reports whether a block loads the file now. own is true for a change this process made.
+func (f *libraryFile) due(info os.FileInfo, own bool, now time.Time) bool {
+	switch {
+	case f.loaded == nil || !os.SameFile(info, f.loaded):
+		return true
+	case info.ModTime().Equal(f.loaded.ModTime()):
+		f.waiting = time.Time{}
+		return false
+	case own:
+		return true
+	case f.waiting.IsZero():
+		f.waiting = now
+	}
+	return now.Sub(info.ModTime()) >= reloadQuiet || now.Sub(f.waiting) >= reloadEvery
+}
+
+func (f *libraryFile) load(info os.FileInfo) {
+	*f = libraryFile{loaded: info}
+}
+
+// ! wrote records a change this process made to a library, for every block that shows it to load at once.
+func (h *host) wrote(path string) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.written == nil {
+		h.written = map[string]time.Time{}
+	}
+	h.written[path] = info.ModTime()
+}
+
+func (h *host) own(path string, info os.FileInfo) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	written, ok := h.written[path]
+	return ok && written.Equal(info.ModTime())
+}
+
 type browser struct {
 	host    *host
 	block   *block
 	table   *ui.Table
 	path    string
-	loaded  os.FileInfo
+	file    libraryFile
 	offer   ui.Pick
 	offered time.Time
 }
@@ -86,16 +140,23 @@ func (b *browser) refresh(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("opening library: %w", err)
 	}
-	if b.loaded != nil && os.SameFile(info, b.loaded) && info.ModTime().Equal(b.loaded.ModTime()) {
+	if !b.file.due(info, b.host.own(b.path, info), time.Now()) {
 		return nil
 	}
 	lists, err := library.List(ctx, b.path)
 	if err != nil {
 		return err
 	}
-	b.loaded = info
+	b.file.load(info)
 	b.table.Load(lists)
 	return nil
+}
+
+// ! reload loads the library at once after this block changed it.
+func (b *browser) reload(ctx context.Context) error {
+	b.host.wrote(b.path)
+	b.file = libraryFile{}
+	return b.refresh(ctx)
 }
 
 func (b *browser) edit(ctx context.Context, edit *ui.Edit) error {
@@ -103,8 +164,7 @@ func (b *browser) edit(ctx context.Context, edit *ui.Edit) error {
 		return nil
 	}
 	err := library.SetPlaylist(ctx, b.path, edit.Playlist, edit.Before, edit.After)
-	b.loaded = nil
-	if err := errors.Join(err, b.refresh(ctx)); err != nil {
+	if err := errors.Join(err, b.reload(ctx)); err != nil {
 		return err
 	}
 	b.table.Select(edit.First, edit.Count)
@@ -113,8 +173,7 @@ func (b *browser) edit(ctx context.Context, edit *ui.Edit) error {
 
 func (b *browser) undo(ctx context.Context) error {
 	undone, err := library.Undo(ctx, b.path)
-	b.loaded = nil
-	if err := errors.Join(err, b.refresh(ctx)); err != nil {
+	if err := errors.Join(err, b.reload(ctx)); err != nil {
 		return err
 	}
 	b.table.Notice = undone.String()
@@ -123,8 +182,7 @@ func (b *browser) undo(ctx context.Context) error {
 
 func (b *browser) setArchived(ctx context.Context, tracks []library.Entry, archived bool) error {
 	err := library.SetArchived(ctx, b.path, tracks, archived)
-	b.loaded = nil
-	if err := errors.Join(err, b.refresh(ctx)); err != nil {
+	if err := errors.Join(err, b.reload(ctx)); err != nil {
 		return err
 	}
 	if archived {
@@ -170,8 +228,7 @@ func (b *browser) promote(ctx context.Context, name string, has func(library.Ent
 	on := slices.ContainsFunc(tracks, func(e library.Entry) bool { return !has(e) })
 	tracks = slices.DeleteFunc(tracks, func(e library.Entry) bool { return has(e) == on })
 	err := set(ctx, b.path, tracks, on)
-	b.loaded = nil
-	if err := errors.Join(err, b.refresh(ctx)); err != nil {
+	if err := errors.Join(err, b.reload(ctx)); err != nil {
 		return err
 	}
 	b.table.Notice = fmt.Sprintf("Removed %d from %s. Ctrl+Z to undo", len(tracks), name)
@@ -288,7 +345,7 @@ func (b *browser) handle(ctx context.Context, e ui.Event) (quit bool, err error)
 		if err != nil {
 			return false, err
 		}
-		return false, errors.Join(b.refresh(ctx), b.block.send(blockMessage{Block: b.block.id, Split: id}))
+		return false, errors.Join(b.reload(ctx), b.block.send(blockMessage{Block: b.block.id, Split: id}))
 	case action.Split != "":
 		return false, b.block.send(blockMessage{Block: b.block.id, Split: action.Split})
 	}
