@@ -299,11 +299,11 @@ func (t *Tree) Frame() Frame {
 	edge := t.Width - 1
 	for i := len(names) - 1; i >= 0; i-- {
 		columns[i] = edge
-		edge -= max(6, len([]rune(names[i]))+2)
+		edge -= max(6, textWidth(names[i])+2)
 	}
 	right := func(row []cell, column int, text string, tint color) {
 		if column < len(columns) {
-			put(row, columns[column]-len([]rune(text)), text, tint)
+			put(row, columns[column]-textWidth(text), text, tint)
 		}
 	}
 	put(rows[0], 1, fit(fmt.Sprintf("%d of %d sets done", done, sets), edge-1), gray)
