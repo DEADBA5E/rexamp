@@ -876,12 +876,16 @@ func (t *Table) Frame() Frame {
 		if e.BPM > 0 {
 			bpm = fmt.Sprintf("%.2f", e.BPM)
 		}
-		if c := columns[overviewColumn]; e.Overview != nil {
+		if c := columns[overviewColumn]; c.width > 0 {
 			head := -1
-			if e.ID == playing {
+			if e.ID == playing && e.Duration > 0 {
 				head = min(int(t.Position/e.Duration*float64(c.width)), c.width-1)
 			}
-			drawMini(row[c.x:c.x+c.width], e.Overview, e.Duration, head)
+			if e.Overview != nil {
+				drawMini(row[c.x:c.x+c.width], e.Overview, e.Duration, head)
+			} else {
+				drawFlat(row[c.x:c.x+c.width], head)
+			}
 		}
 		for i, text := range []string{fmt.Sprint(e.number), "", bpm, e.Key, e.Title, e.Artist, clock(e.Duration)} {
 			columns[i].put(row, text, tint)
