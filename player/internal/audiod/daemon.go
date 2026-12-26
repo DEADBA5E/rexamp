@@ -503,7 +503,7 @@ func (d *daemon) open(c *conn, r request) {
 	d.mu.Unlock()
 	if d.Media != nil && d.Artwork != nil {
 		go func() {
-			pic := d.Artwork(r.Path)
+			pic := d.cover(r.Path)
 			d.mu.Lock()
 			e.artwork = pic
 			d.mu.Unlock()
@@ -541,6 +541,18 @@ func (d *daemon) open(c *conn, r request) {
 		}
 		c.send(reply)
 	}()
+}
+
+// ! cover is Artwork's picture for path, nil when Artwork panics: a file that breaks the lookup
+// ! loses its cover, not the audio process.
+func (d *daemon) cover(path string) (pic []byte) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Error("finding the cover failed", "path", path, "panic", p, "stack", string(debug.Stack()))
+			pic = nil
+		}
+	}()
+	return d.Artwork(path)
 }
 
 // ! Run is `wave audio`: it serves on the user's socket through the speakers.

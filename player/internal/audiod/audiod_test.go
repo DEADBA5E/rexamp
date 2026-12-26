@@ -447,6 +447,29 @@ func TestNowPlaying(t *testing.T) {
 	m.waitShown(t, "nothing", func(i *media.Info) bool { return i == nil })
 }
 
+func TestCoverThatPanics(t *testing.T) {
+	sock := socket(t)
+	c := NewClient(sock, nil)
+	if err := c.Activate("block"); err != nil {
+		t.Fatal(err)
+	}
+	m := &fakeMedia{}
+	_, done := start(t, Config{Socket: sock, Media: m, Artwork: func(path string) []byte { panic("bad cover") }})
+	if _, err := c.Open(t.Context(), "block", "a.flac", OpenOptions{Title: "Title"}); err != nil {
+		t.Fatal(err)
+	}
+	m.waitShown(t, "the track with no cover", func(i *media.Info) bool { return i != nil && i.Title == "Title" && i.Artwork == nil })
+	if _, err := c.Open(t.Context(), "block", "a.flac", OpenOptions{Title: "Again"}); err != nil {
+		t.Fatal(err)
+	}
+	m.waitShown(t, "the track opened again", func(i *media.Info) bool { return i != nil && i.Title == "Again" })
+	select {
+	case <-done:
+		t.Error("the audio process exited")
+	default:
+	}
+}
+
 func TestActiveWithoutMedia(t *testing.T) {
 	sock := socket(t)
 	start(t, Config{Socket: sock})

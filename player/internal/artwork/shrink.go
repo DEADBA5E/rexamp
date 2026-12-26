@@ -10,10 +10,10 @@ import (
 
 // ! Shrink scales a JPEG or PNG picture whose longer side exceeds side down to fit it, averaging
 // ! each block of source pixels, and returns it as a JPEG. It returns pic itself when it already
-// ! fits or can't be decoded: Now Playing scales whatever it gets.
+// ! fits, has no width or height, or can't be decoded: Now Playing scales whatever it gets.
 func Shrink(pic []byte, side int) []byte {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(pic))
-	if err != nil || cfg.Width <= side && cfg.Height <= side || cfg.Width*cfg.Height > 16<<20 {
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width <= side && cfg.Height <= side || cfg.Width*cfg.Height > 16<<20 {
 		return pic
 	}
 	src, _, err := image.Decode(bytes.NewReader(pic))
