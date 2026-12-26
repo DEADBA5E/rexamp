@@ -9,7 +9,21 @@ Music apps that run as blocks in the [Rex](https://www.superlogical.com/rex) ter
 | [foobar2000](foobar2000) | A foobar2000-style player with playlists in tabs, an album list and track properties |
 | [tracker](tracker) | A ProTracker-style music tracker that edits `.mod` files and also plays `.s3m` files |
 
+### rekordbox
+
 ![The rekordbox library browser beside the player in Rex](rekordbox/docs/screenshot.png)
+
+### winamp
+
+<img src="winamp/docs/screenshot.png" width="400" alt="Winamp's main window, equalizer and playlist stacked in Rex">
+
+### foobar2000
+
+![foobar2000's controls, album list, properties and playlist in Rex](foobar2000/docs/screenshot.png)
+
+### tracker
+
+![The tracker's pattern, samples and scopes in Rex](tracker/docs/screenshot.png)
 
 ## Layout
 
