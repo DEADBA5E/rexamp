@@ -190,6 +190,20 @@ func TestOfferPlayer(t *testing.T) {
 	}
 }
 
+func TestPickWithHiddenPlayer(t *testing.T) {
+	hidden := true
+	player := testPlayer("player", 1)
+	h := &host{audio: newInProcess(1), blocks: map[string]*block{"player": player}, active: player}
+	h.receive(t.Context(), hostMessage{Block: "player", Hidden: &hidden})
+	b := &browser{host: h, block: &block{id: "list"}, table: &ui.Table{}}
+	if err := b.play(ui.Pick{Path: "/a.flac"}); err != nil || b.table.Notice != offerNotice {
+		t.Errorf("err = %v, notice %q, want the offer of a player", err, b.table.Notice)
+	}
+	if len(player.commands) != 0 {
+		t.Errorf("the hidden player got %+v", <-player.commands)
+	}
+}
+
 func TestLibraryReload(t *testing.T) {
 	type step struct {
 		at, mod time.Duration // ! when the block looks, and the file's modification time, after the first load

@@ -42,6 +42,7 @@ type hostMessage struct {
 	Seek     *float64      `json:"seek"`
 	Toggle   bool          `json:"toggle"`
 	Playing  *bool         `json:"playing"`
+	Hidden   *bool         `json:"hidden"`
 	View     string        `json:"view"`
 	Shuffle  *bool         `json:"shuffle"`
 }
@@ -110,7 +111,8 @@ type block struct {
 	at       atomic.Value
 	paused   atomic.Bool
 	browsing atomic.Value
-	used     int // ! guarded by the host, like count
+	used     int  // ! guarded by the host, like count
+	hidden   bool // ! guarded by the host: the block is in no window, as after its tab was closed
 }
 
 func (b *block) Events() <-chan ui.Event  { return b.events }
@@ -143,6 +145,9 @@ func (b *block) pump() {
 func (b *block) receive(m hostMessage) {
 	if len(m.Size) == 2 {
 		deliver(b.done, b.sizes, size{m.Size[0], m.Size[1]})
+	}
+	if m.Hidden != nil && *m.Hidden {
+		deliver(b.done, b.commands, command{Pause: true})
 	}
 	if m.Open != "" || m.Seek != nil || m.Toggle || m.Playing != nil || m.Shuffle != nil {
 		deliver(b.done, b.commands, command{Open: m.Open, Queue: m.Queue, From: resume{at: m.At, paused: m.Paused}, Seek: m.Seek, Toggle: m.Toggle, Playing: m.Playing, View: m.View, Shuffle: m.Shuffle})
@@ -251,8 +256,14 @@ func (h *host) receive(ctx context.Context, m hostMessage) {
 		b.used = h.count
 	}
 	activated := false
-	if b.session != nil && (h.active == nil || m.Open != "" || m.Key != "" || m.Mouse != "") {
-		activated = h.active != b
+	if m.Hidden != nil {
+		b.hidden = *m.Hidden
+		if b.hidden && h.active == b {
+			h.active, activated = h.takeOver(), true
+		}
+	}
+	if b.session != nil && !b.hidden && (h.active == nil || m.Open != "" || m.Key != "" || m.Mouse != "") {
+		activated = activated || h.active != b
 		h.active = b
 	}
 	h.mu.Unlock()
@@ -288,12 +299,7 @@ func (h *host) start(ctx context.Context, m hostMessage) *block {
 		delete(h.blocks, id)
 		replaced := h.active == b
 		if replaced {
-			h.active = nil
-			for _, other := range h.blocks {
-				if other.session != nil {
-					h.active = other
-				}
-			}
+			h.active = h.takeOver()
 		}
 		h.mu.Unlock()
 		// ! A helper that stops leaves the audio process its active player, for the next helper.
@@ -326,6 +332,18 @@ func (c *command) fill(m hostMessage) hostMessage {
 	m.Queue, m.At = c.Queue, c.From.at
 	*c = command{}
 	return m
+}
+
+// ! takeOver picks the player to take over from the active one: the visible player used last, or nil.
+// ! The caller holds h.mu.
+func (h *host) takeOver() *block {
+	var next *block
+	for _, other := range h.blocks {
+		if other.session != nil && !other.hidden && other != h.active && (next == nil || other.used > next.used) {
+			next = other
+		}
+	}
+	return next
 }
 
 // ! play stops the audio when its block closes, and leaves it playing when the helper does, for the next helper.

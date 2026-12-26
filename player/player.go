@@ -385,6 +385,7 @@ type command struct {
 	Toggle bool
 	// ! Playing asks for a state, playing or paused, rather than a change, so two callers cannot undo each other.
 	Playing *bool
+	Pause   bool
 	Skip    bool
 	Show    string
 	Play    bool
@@ -418,6 +419,10 @@ func (s *session) apply(ctx context.Context, c command) error {
 		}
 	case c.Skip:
 		return s.skip(ctx)
+	case c.Pause && s.player != nil:
+		s.player.Pause()
+	case c.Pause:
+		s.resume.paused, s.model.Paused = true, true
 	case c.Step != 0:
 		return s.step(ctx, c.Step)
 	case s.player == nil && c.Seek != nil:
