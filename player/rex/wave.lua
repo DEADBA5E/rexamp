@@ -400,5 +400,6 @@ bind(library, "ctrl+z", { key = "\26" })
 for key in ("abcdefghijklmnopqrstuvwxyz0123456789/.-&'(),!?#"):gmatch(".") do bind(library, key, { key = key }) end
 for key in ("abcdefghijklmnopqrstuvwxyz"):gmatch(".") do bind(library, "shift+" .. key, { key = key:upper() }) end
 
--- ! Rex matches bindings on unshifted keys, so ? is shift+/. It opens every block's full help, or types in a search.
-for _, kind in ipairs({ player, tree, library }) do bind(kind, "shift+/", { key = "?" }) end
+-- ! ? opens a block's full help. Rex wants the character itself: it ignores shift+/ because what shift types
+-- ! depends on the keyboard layout. The library binds ? with its search characters, where it also types in a search.
+for _, kind in ipairs({ player, tree }) do bind(kind, "?", { key = "?" }) end
