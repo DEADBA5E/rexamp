@@ -2,7 +2,10 @@ package ui
 
 import (
 	"maps"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"rexwinamp/internal/deck"
 	"rexwinamp/internal/skin/skintest"
@@ -90,5 +93,40 @@ func TestThemeBeatsTheSkinsColors(t *testing.T) {
 	d.SetTheme(nil)
 	if got := b.colors().main.bg; got != skintest.Window {
 		t.Errorf("window after reset %06x", int32(got))
+	}
+}
+
+// Of a theme and a skin, the one chosen last decides the colors.
+func TestChoosingASkinDropsTheTheme(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "alpha.wsz"), skintest.Zip(skintest.Classic()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := testDeck(t, "one")
+	m := view(t, "main", d, 80, 12).(*Main)
+	m.looks.Folder = dir
+	themed := &deck.Theme{Palette: map[string]string{"background": "#203040"}}
+
+	d.SetTheme(themed)
+	press(m, "k")
+	if d.Theme != nil || m.colors().main.bg == 0x203040 {
+		t.Error("k kept the theme over the skin it chose")
+	}
+	d.SetTheme(themed)
+	if err := m.looks.Choose(d, "alpha", time.Now()); err != nil || d.Theme != nil || m.colors().main.bg == 0x203040 {
+		t.Errorf("choosing a skin by name kept the theme: %v", err)
+	}
+	d.SetTheme(themed)
+	press(m, "shift+k")
+	if d.Theme != nil || m.colors().main.bg == 0x203040 {
+		t.Error("shift+k kept the theme")
+	}
+	d.SetTheme(themed)
+	if got := m.colors().main.bg; got != 0x203040 {
+		t.Errorf("a theme set after the skin shows %06x", int32(got))
+	}
+	press(m, "i")
+	if d.Theme == nil {
+		t.Error("toggling pixels dropped the theme")
 	}
 }

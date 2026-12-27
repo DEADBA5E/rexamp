@@ -50,4 +50,4 @@ rex block call -b B theme '{}'                             # back to the skin's 
 
 Palette names: `background`, `panel`, `screen`, `selection`, `text`, `dim`, `accent`, `highlight`. Missing ones are derived. Named colors are used exactly, so keep text readable.
 
-A theme is saved and stays over any skin chosen later; a skin's pixel art still shows. Reset the theme when the user wants a skin's own colors.
+Of a theme and a skin, the one chosen last decides the colors: choosing a skin drops the theme, and setting a theme colors over the skin. A skin's pixel art still shows under a theme.

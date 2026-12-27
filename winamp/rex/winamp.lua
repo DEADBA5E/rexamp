@@ -232,7 +232,7 @@ local function winamp(view, title, description)
   }
   kind.methods.skin = {
     description = "Shows a Winamp 2 skin by its name in the skins folder or its path, or no skin for an empty name. "
-      .. "pixels draws the skin's own pixels. A theme, if set, keeps its colors over the skin's. Returns what is active.",
+      .. "pixels draws the skin's own pixels. Choosing a skin drops any theme. Returns what is active.",
     args = { name = "string?", pixels = "boolean?" },
     run = function(self, given)
       local active = ask("skin", given or {})

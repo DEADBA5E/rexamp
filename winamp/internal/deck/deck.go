@@ -517,8 +517,12 @@ func (d *Deck) ToggleShuffle() {
 
 func (d *Deck) ToggleRepeat() { d.Repeat, d.changed = !d.Repeat, true }
 
-// SetSkin chooses a skin by its file, or the built-in look for "".
+// SetSkin sets the skin's file, or the built-in look for "", and whether its own pixels are drawn.
 func (d *Deck) SetSkin(file string, pixels bool) { d.Skin, d.Pixels, d.changed = file, pixels, true }
+
+// ChooseSkin picks a skin by its file, or the built-in look for "", and drops any theme: of a theme
+// and a skin, the one chosen last decides the colors.
+func (d *Deck) ChooseSkin(file string) { d.Skin, d.Theme, d.changed = file, nil, true }
 
 // SetTheme chooses colors over the skin's, or nil for none.
 func (d *Deck) SetTheme(t *Theme) { d.Theme, d.changed = t, true }

@@ -155,7 +155,7 @@ func (l *Looks) Installed(d *deck.Deck) []Installed {
 // Choose shows a skin by its name in the skins folder or its path, or no skin for "".
 func (l *Looks) Choose(d *deck.Deck, name string, now time.Time) error {
 	if name == "" {
-		d.SetSkin("", d.Pixels)
+		d.ChooseSkin("")
 		l.sync(d)
 		l.tell("NO SKIN", now)
 		return nil
@@ -168,9 +168,10 @@ func (l *Looks) Choose(d *deck.Deck, name string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	d.SetSkin(file, d.Pixels)
+	d.ChooseSkin(file)
 	l.file = file
 	l.Use(s)
+	l.sync(d)
 	l.tell("SKIN: "+s.Name, now)
 	return nil
 }

@@ -71,7 +71,7 @@ func ask(settings string, looks *ui.Looks, method, args string, out io.Writer) e
 					return err
 				}
 			}
-			d.SetSkin(file, d.Pixels)
+			d.ChooseSkin(file)
 		}
 		if a.Pixels != nil {
 			d.SetSkin(d.Skin, *a.Pixels)
