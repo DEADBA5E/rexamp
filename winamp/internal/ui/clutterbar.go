@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"image"
+	"math"
 	"strings"
 
 	"rexwinamp/internal/skin"
@@ -33,16 +34,27 @@ func (m *Main) Detach() bool {
 	return asked
 }
 
-// clutter is where the clutterbar is: the cells it covers, and the row of its first letter, one letter a row.
-// It reports false in a window too cramped for it.
-func (m *Main) clutter() (area rect, top int, ok bool) {
+// ! clutterBands are where a skin draws each letter of its clutterbar: top and height in native
+// ! pixels, from the top of the bar.
+var clutterBands = [len(clutterLetters)][2]int{{3, 8}, {11, 7}, {18, 7}, {25, 8}, {33, 7}}
+
+// clutter is where the clutterbar is: the cells it covers, and the row of each letter. Over a skin's
+// pixels each letter sits on the row where the skin draws it, or in a stack in the middle when the
+// bar is too short to give each its own row. It reports false in a window too cramped for it.
+func (m *Main) clutter() (area rect, rows [len(clutterLetters)]int, ok bool) {
 	n := len(clutterLetters)
+	stack := func(top int) {
+		for i := range rows {
+			rows[i] = top + i
+		}
+	}
 	if m.pixels() == nil {
 		if m.width < clutterFrom || m.height < 8 {
-			return rect{}, 0, false
+			return rect{}, rows, false
 		}
 		l := m.layout()
-		return rect{l.lcd.x, l.lcd.y, clutterWidth, l.lcd.h}, l.lcd.y, l.lcd.h >= n
+		stack(l.lcd.y)
+		return rect{l.lcd.x, l.lcd.y, clutterWidth, l.lcd.h}, rows, l.lcd.h >= n
 	}
 	// ! In a skin's pixels the letters cover its own clutterbar, which is too small there to read.
 	p := place(skin.MainSize, m.width, m.height)
@@ -57,16 +69,48 @@ func (m *Main) clutter() (area rect, top int, ok bool) {
 		}
 	}
 	area = rect{cells.Min.X, cells.Min.Y, cells.Dx(), cells.Dy()}
-	return area, area.y + (area.h-n)/2, area.w > 0 && area.h >= n
+	if area.w == 0 || area.h < n {
+		return area, rows, false
+	}
+	for i, band := range clutterBands {
+		middle := float64(skin.AtClutterbar.Y) + float64(band[0]) + float64(band[1])/2
+		best := math.Inf(1)
+		for y := area.y; y < area.y+area.h; y++ {
+			if _, ny := p.native(area.x, y); math.Abs(ny-middle) < best {
+				best, rows[i] = math.Abs(ny-middle), y
+			}
+		}
+		if i > 0 && rows[i] <= rows[i-1] {
+			stack(area.y + (area.h-n)/2)
+			break
+		}
+	}
+	return area, rows, true
 }
 
-// clutterAt is the letter at a cell, or 0.
+// clutterAt is the letter at a cell, or 0. Over a skin's pixels a cell between letters belongs to
+// the letter whose part of the skin is under it.
 func (m *Main) clutterAt(x, y int) byte {
-	area, top, ok := m.clutter()
-	if !ok || !area.has(x, y) || y < top || y >= top+len(clutterLetters) {
+	area, rows, ok := m.clutter()
+	if !ok || !area.has(x, y) {
 		return 0
 	}
-	return clutterLetters[y-top]
+	for i, row := range rows {
+		if row == y {
+			return clutterLetters[i]
+		}
+	}
+	if m.pixels() == nil {
+		return 0
+	}
+	_, ny := place(skin.MainSize, m.width, m.height).native(x, y)
+	for i, band := range clutterBands {
+		top := float64(skin.AtClutterbar.Y + band[0])
+		if ny >= top && ny < top+float64(band[1]) {
+			return clutterLetters[i]
+		}
+	}
+	return 0
 }
 
 func (m *Main) clutterPress(letter byte) {
@@ -90,19 +134,19 @@ func (m *Main) clutterPress(letter byte) {
 	}
 }
 
-func (m *Main) drawClutter(rows Frame) {
-	area, top, ok := m.clutter()
+func (m *Main) drawClutter(frame Frame) {
+	area, rows, ok := m.clutter()
 	if !ok {
 		return
 	}
 	c := m.colors()
-	rows.fill(area, c.screen)
+	frame.fill(area, c.screen)
 	ink := legible(c.sign, c.screen, forText)
 	faint := legible(mix(c.sign, c.screen, 0.65), c.screen, 1.6)
 	lit := map[byte]bool{'O': m.panel == panelHelp, 'I': m.panel == panelInfo, 'D': m.pixels() != nil}
 	for i := range len(clutterLetters) {
 		letter := clutterLetters[i]
-		at := rows.at(area.x+(area.w-1)/2, top+i)
+		at := frame.at(area.x+(area.w-1)/2, rows[i])
 		at.ch, at.fg = rune(letter), ink
 		switch {
 		case lit[letter]:

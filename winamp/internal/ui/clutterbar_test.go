@@ -3,28 +3,30 @@ package ui
 import (
 	"strings"
 	"testing"
+
+	"rexwinamp/internal/skin"
 )
 
 // clutterColumn reads the letters of the clutterbar off a frame.
 func clutterColumn(m *Main) string {
-	area, top, ok := m.clutter()
+	area, rows, ok := m.clutter()
 	if !ok {
 		return ""
 	}
 	f, out := m.Frame(), ""
 	for i := range len(clutterLetters) {
-		out += string(f[top+i][area.x+(area.w-1)/2].ch)
+		out += string(f[rows[i]][area.x+(area.w-1)/2].ch)
 	}
 	return out
 }
 
 func clickLetter(t *testing.T, m *Main, letter byte) {
 	t.Helper()
-	area, top, ok := m.clutter()
+	area, rows, ok := m.clutter()
 	if !ok {
 		t.Fatal("no clutterbar")
 	}
-	y := top + strings.IndexByte(clutterLetters, letter)
+	y := rows[strings.IndexByte(clutterLetters, letter)]
 	m.Handle(Event{Mouse: "press", X: area.x, Y: y})
 	m.Handle(Event{Mouse: "release", X: area.x, Y: y})
 }
@@ -117,5 +119,36 @@ func TestClutterbarInPixels(t *testing.T) {
 	m.Resize(30, 7)
 	if got := clutterColumn(m); got != "" {
 		t.Errorf("a cramped window shows %q", got)
+	}
+}
+
+// Over a skin's pixels each letter sits where the skin draws it, and a click anywhere on that part of
+// the skin reaches it.
+func TestClutterbarFollowsTheSkin(t *testing.T) {
+	m, _ := pixelMain(t)
+	m.Resize(275, Height("main", 275, true))
+	area, rows, ok := m.clutter()
+	if !ok {
+		t.Fatal("no clutterbar")
+	}
+	p := place(skin.MainSize, m.width, m.height)
+	for i, band := range clutterBands {
+		_, ny := p.native(area.x, rows[i])
+		top := float64(skin.AtClutterbar.Y + band[0])
+		if ny < top || ny >= top+float64(band[1]) {
+			t.Errorf("%c is drawn at native row %.1f, outside %v", clutterLetters[i], ny, band)
+		}
+	}
+	for y := area.y; y < area.y+area.h; y++ {
+		_, ny := p.native(area.x, y)
+		var want byte
+		for i, band := range clutterBands {
+			if top := float64(skin.AtClutterbar.Y + band[0]); ny >= top && ny < top+float64(band[1]) {
+				want = clutterLetters[i]
+			}
+		}
+		if got := m.clutterAt(area.x, y); got != want {
+			t.Errorf("row %d (native %.1f) reaches %q, want %q", y, ny, got, want)
+		}
 	}
 }
