@@ -7,6 +7,7 @@ Music apps that run as blocks in the [Rex](https://www.superlogical.com/rex) ter
 | [rekordbox](rekordbox) | A rekordbox-style DJ music player and library browser with waveforms, BPM, key, playlists, stars and an archive |
 | [winamp](winamp) | A Winamp-style player with a spectrum, a ten-band equalizer and a playlist |
 | [foobar2000](foobar2000) | A foobar2000-style player with playlists in tabs, an album list and track properties |
+| [acidrack](acidrack) | Two acid bass synths and a drum machine, stacked in a rack. It also opens ReBirth's `.rbs` songs |
 | [tracker](tracker) | A ProTracker-style music tracker that edits `.mod` files and also plays `.s3m` files |
 
 ### rekordbox
@@ -20,6 +21,10 @@ Music apps that run as blocks in the [Rex](https://www.superlogical.com/rex) ter
 ### foobar2000
 
 ![foobar2000's controls, album list, properties and playlist in Rex](foobar2000/docs/screenshot.png)
+
+### acidrack
+
+<img src="acidrack/docs/screenshot.png" width="600" alt="Acidrack's transport, two basses and drums stacked in Rex">
 
 ### tracker
 
