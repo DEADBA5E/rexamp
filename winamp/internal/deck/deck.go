@@ -177,7 +177,7 @@ func (d *Deck) probe(t Track) {
 			if info.Title != "" {
 				at.Title, at.Artist = info.Title, info.Artist
 			}
-			at.Bitrate, at.Rate, at.Channels = info.Bitrate, info.Rate, info.Channels
+			at.Album, at.Bitrate, at.Rate, at.Channels = info.Album, info.Bitrate, info.Rate, info.Channels
 			if info.Seconds > 0 && !(i == d.Current && d.sound != nil) {
 				at.Seconds = info.Seconds
 			}

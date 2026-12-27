@@ -1,0 +1,188 @@
+package ui
+
+import (
+	"fmt"
+	"image"
+	"strings"
+
+	"rexwinamp/internal/skin"
+)
+
+// ! The letters of Winamp's clutterbar. A stands for always on top, which in a terminal is a window of its own.
+const clutterLetters = "OAIDV"
+
+const (
+	panelHelp = "help"
+	panelInfo = "info"
+)
+
+var help = [][2]string{
+	{"z x c v b", "previous play pause stop next"},
+	{"space s r", "play/pause, shuffle, repeat"},
+	{"← →", "back, forward 5 seconds"},
+	{"↑ ↓", "volume"},
+	{"t d", "time left, visualizer"},
+	{"k K i", "next skin, no skin, pixels"},
+	{"esc", "close"},
+}
+
+// Detach reports, once, that A asked for the block's tab to move to a window of its own.
+func (m *Main) Detach() bool {
+	asked := m.detach
+	m.detach = false
+	return asked
+}
+
+// clutter is where the clutterbar is: the cells it covers, and the row of its first letter, one letter a row.
+// It reports false in a window too cramped for it.
+func (m *Main) clutter() (area rect, top int, ok bool) {
+	n := len(clutterLetters)
+	if m.pixels() == nil {
+		if m.width < clutterFrom || m.height < 8 {
+			return rect{}, 0, false
+		}
+		l := m.layout()
+		return rect{l.lcd.x, l.lcd.y, clutterWidth, l.lcd.h}, l.lcd.y, l.lcd.h >= n
+	}
+	// ! In a skin's pixels the letters cover its own clutterbar, which is too small there to read.
+	p := place(skin.MainSize, m.width, m.height)
+	at := image.Rectangle{Min: skin.AtClutterbar, Max: skin.AtClutterbar.Add(skin.Clutterbar.Size())}
+	var cells image.Rectangle
+	for y := range m.height {
+		for x := range m.width {
+			nx, ny := p.native(x, y)
+			if image.Pt(int(nx), int(ny)).In(at) {
+				cells = cells.Union(image.Rect(x, y, x+1, y+1))
+			}
+		}
+	}
+	area = rect{cells.Min.X, cells.Min.Y, cells.Dx(), cells.Dy()}
+	return area, area.y + (area.h-n)/2, area.w > 0 && area.h >= n
+}
+
+// clutterAt is the letter at a cell, or 0.
+func (m *Main) clutterAt(x, y int) byte {
+	area, top, ok := m.clutter()
+	if !ok || !area.has(x, y) || y < top || y >= top+len(clutterLetters) {
+		return 0
+	}
+	return clutterLetters[y-top]
+}
+
+func (m *Main) clutterPress(letter byte) {
+	toggle := func(panel string) {
+		if m.panel == panel {
+			panel = ""
+		}
+		m.panel = panel
+	}
+	switch letter {
+	case 'O':
+		toggle(panelHelp)
+	case 'A':
+		m.detach = true
+	case 'I':
+		toggle(panelInfo)
+	case 'D':
+		m.common("i")
+	case 'V':
+		m.display = (m.display + 1) % displays
+	}
+}
+
+func (m *Main) drawClutter(rows Frame) {
+	area, top, ok := m.clutter()
+	if !ok {
+		return
+	}
+	c := m.colors()
+	rows.fill(area, c.screen)
+	ink := legible(c.sign, c.screen, forText)
+	faint := legible(mix(c.sign, c.screen, 0.65), c.screen, 1.6)
+	lit := map[byte]bool{'O': m.panel == panelHelp, 'I': m.panel == panelInfo, 'D': m.pixels() != nil}
+	for i := range len(clutterLetters) {
+		letter := clutterLetters[i]
+		at := rows.at(area.x+(area.w-1)/2, top+i)
+		at.ch, at.fg = rune(letter), ink
+		switch {
+		case lit[letter]:
+			at.fg, at.bg = c.screen, ink
+		case letter == 'D' && m.looks.skin == nil:
+			at.fg = faint
+		}
+	}
+}
+
+// drawPanel writes the open panel in a rectangle, to the right of the clutterbar.
+func (m *Main) drawPanel(rows Frame, r rect) {
+	if area, _, ok := m.clutter(); ok {
+		right := r.x + r.w
+		r.x = max(r.x, area.x+area.w+1)
+		r.w = right - r.x
+	}
+	if r.w <= 0 {
+		return
+	}
+	c := m.colors()
+	label := legible(mix(c.marquee, c.screen, 0.35), c.screen, forGraphic)
+	text := legible(c.marquee, c.screen, forText)
+	line := func(i, indent int, name, value string) {
+		if i >= r.h {
+			return
+		}
+		if indent > 0 {
+			rows.put(r.x, r.y+i, fit(name, min(indent, r.w)), label)
+		}
+		if w := r.w - indent; w > 0 {
+			rows.put(r.x+indent, r.y+i, fit(value, w), text)
+		}
+	}
+	if m.panel == panelHelp {
+		for i, h := range help {
+			line(i, 11, h[0], h[1])
+		}
+		return
+	}
+	t, ok := m.deck.Track()
+	if !ok {
+		line(0, 0, "", "No track")
+		return
+	}
+	or := func(known bool, value string) string {
+		if !known {
+			return "-"
+		}
+		return value
+	}
+	seconds := m.deck.Length()
+	// ! Name without an artist is the title, or the file's name if it has none.
+	bare := t
+	bare.Artist = ""
+	fields := [][2]string{
+		{"Title", clean(bare.Name())},
+		{"Artist", or(t.Artist != "", clean(t.Artist))},
+		{"Album", or(t.Album != "", clean(t.Album))},
+		{"Length", or(seconds > 0, clock(seconds))},
+		{"Bitrate", or(t.Bitrate > 0, fmt.Sprintf("%d kbps", (t.Bitrate+500)/1000))},
+		{"Rate", or(t.Rate > 0, fmt.Sprintf("%d Hz", t.Rate))},
+	}
+	const indent = 8
+	for i, f := range fields {
+		line(i, indent, f[0], f[1])
+	}
+	// ! The path takes the rows left over, and loses its start if they are too few.
+	width, space := r.w-indent, r.h-len(fields)
+	if width < 2 || space < 1 {
+		return
+	}
+	path := []rune(clean(t.Path))
+	if len(path) > width*space {
+		path = append([]rune("…"), path[len(path)-width*space+1:]...)
+	}
+	name := "File"
+	for i := len(fields); len(path) > 0; i++ {
+		n := min(width, len(path))
+		line(i, indent, name, strings.TrimRight(string(path[:n]), " "))
+		path, name = path[n:], ""
+	}
+}

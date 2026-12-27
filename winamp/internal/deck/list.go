@@ -20,6 +20,7 @@ type Track struct {
 	Title                   string  `json:"title,omitempty"`
 	Artist                  string  `json:"artist,omitempty"`
 	Seconds                 float64 `json:"seconds,omitempty"`
+	Album                   string  `json:"-"`
 	Bitrate, Rate, Channels int     `json:"-"`
 }
 

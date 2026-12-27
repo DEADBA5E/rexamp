@@ -28,6 +28,10 @@ type Main struct {
 	seeking float64
 	// ! held is the key of the transport button held down in a skin's pixels.
 	held string
+	// ! panel is what covers the window: key help, track info, or nothing for "".
+	panel string
+	// ! detach is set when the block's tab should move to a window of its own.
+	detach bool
 }
 
 type mainLayout struct {
@@ -38,7 +42,12 @@ type mainLayout struct {
 
 var transport = []struct{ label, key string }{{"⏮", "z"}, {"▶", "x"}, {"⏸", "c"}, {"⏹", "v"}, {"⏭", "b"}}
 
-const lcdWidth = 25
+const (
+	lcdWidth = 25
+	// ! The clutterbar takes two columns of the screen, in windows with room for them.
+	clutterWidth = 2
+	clutterFrom  = 50
+)
 
 func (m *Main) layout() mainLayout {
 	w := m.width
@@ -47,12 +56,16 @@ func (m *Main) layout() mainLayout {
 	if m.height < 10 {
 		l.seek.y = bottom - 1
 	}
-	l.lcd = rect{1, 1, lcdWidth, l.seek.y - 2}
+	left := 0
+	if w >= clutterFrom {
+		left = clutterWidth
+	}
+	l.lcd = rect{1, 1, lcdWidth + left, l.seek.y - 2}
 	if m.height < 10 {
 		l.lcd.h++
 	}
-	l.time = rect{l.lcd.x + 1, l.lcd.y, lcdWidth - 2, 3}
-	l.vis = rect{l.lcd.x + 2, l.lcd.y + 3, lcdWidth - 4, max(0, l.lcd.h-3)}
+	l.time = rect{l.lcd.x + left + 1, l.lcd.y, lcdWidth - 2, 3}
+	l.vis = rect{l.lcd.x + left + 2, l.lcd.y + 3, lcdWidth - 4, max(0, l.lcd.h-3)}
 	x := l.lcd.x + l.lcd.w + 1
 	right := w - 1 - x
 	l.title = rect{x, 1, right, 1}
@@ -110,6 +123,11 @@ func (m *Main) Frame() Frame {
 	c := m.colors()
 	if s := m.pixels(); s != nil && m.width > 0 && m.height > 0 {
 		f, _ := halfBlocks(m.compose(s), m.width, m.height, c.main.bg)
+		if m.panel != "" {
+			f.fill(rect{0, 0, m.width, m.height}, c.screen)
+			m.drawPanel(f, rect{1, 0, m.width - 2, m.height})
+		}
+		m.drawClutter(f)
 		return f
 	}
 	rows := blank(m.width, m.height, c.main.bg)
@@ -147,6 +165,11 @@ func (m *Main) Frame() Frame {
 		brand := "⚡ rexamp"
 		rows.put(m.width-1-utf8.RuneCountInString(brand)-1, l.repeat.y+l.repeat.h/2, brand, c.brand)
 	}
+	if m.panel != "" {
+		rows.fill(rect{0, 1, m.width, m.height - 1}, c.screen)
+		m.drawPanel(rows, rect{1, 1, m.width - 2, m.height - 1})
+	}
+	m.drawClutter(rows)
 	return rows
 }
 
@@ -330,12 +353,26 @@ func (m *Main) Handle(e Event) {
 		m.display = (m.display + 1) % displays
 	case "t":
 		m.remains = !m.remains
+	case "escape":
+		m.panel = ""
 	default:
 		m.common(e.Key)
 	}
 }
 
 func (m *Main) mouse(e Event) {
+	if e.Mouse == "press" {
+		if letter := m.clutterAt(e.X, e.Y); letter != 0 {
+			m.drag, m.held = "", ""
+			m.clutterPress(letter)
+			return
+		}
+		// ! A click on a panel closes it, and reaches nothing underneath.
+		if m.panel != "" {
+			m.drag, m.held, m.panel = "", "", ""
+			return
+		}
+	}
 	if m.pixels() != nil && (e.Mouse == "press" || e.Mouse == "move" || e.Mouse == "release") {
 		m.pixelMouse(e)
 		return

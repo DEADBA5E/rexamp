@@ -59,6 +59,8 @@ type update struct {
 	Height int                `json:"height,omitempty"`
 	Rows   map[string][][]any `json:"rows,omitempty"`
 	Status *status            `json:"status,omitempty"`
+	// ! Detach asks for the block's tab to move to a window of its own.
+	Detach bool `json:"detach,omitempty"`
 }
 
 type block struct {
@@ -184,11 +186,14 @@ func (h *host) paint(b *block) error {
 		}
 		out.Rows[strconv.Itoa(y+1)] = row
 	}
+	if v, ok := b.view.(interface{ Detach() bool }); ok {
+		out.Detach = v.Detach()
+	}
 	if now := h.status(); now != b.status {
 		b.status = now
 		out.Status = &now
 	}
-	if out.Rows == nil && out.Status == nil && out.Height == 0 {
+	if out.Rows == nil && out.Status == nil && out.Height == 0 && !out.Detach {
 		return nil
 	}
 	return h.send(out)

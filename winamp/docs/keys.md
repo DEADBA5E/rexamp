@@ -25,6 +25,11 @@ Play starts the track again if it is already playing.
 | d, click the spectrum | Spectrum, oscilloscope or nothing |
 | Drag the long slider | Seek, once you let go |
 | Drag VOL or BAL | Volume, balance |
+| Click O, I | Key help, track info. Click again or press Escape to close |
+| Click A | Move the player's tab to a window of its own |
+| Click D, V | The skin's own pixels, the next visualizer |
+
+The letters are Winamp's clutterbar, left of the clock. A narrow window leaves it out.
 
 With the skin's pixels shown, its own buttons and sliders take the clicks, and its EQ button turns the equalizer on or off.
 

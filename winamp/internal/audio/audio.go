@@ -51,14 +51,14 @@ func Decode(ctx context.Context, path string) ([]byte, error) {
 
 // Info is what a file says about itself.
 type Info struct {
-	Title, Artist           string
+	Title, Artist, Album    string
 	Seconds                 float64
 	Bitrate, Rate, Channels int
 }
 
 func Probe(ctx context.Context, path string) (Info, error) {
 	out, err := run(ctx, "ffprobe", "-v", "error", "-select_streams", "a:0", "-of", "json",
-		"-show_entries", "format=duration,bit_rate:format_tags=title,artist:stream=sample_rate,channels:stream_tags=title,artist", "file:"+path)
+		"-show_entries", "format=duration,bit_rate:format_tags=title,artist,album:stream=sample_rate,channels:stream_tags=title,artist,album", "file:"+path)
 	if err != nil {
 		return Info{}, fmt.Errorf("reading tags: %w", err)
 	}
@@ -94,6 +94,8 @@ func parseProbe(out []byte) (Info, error) {
 				info.Title = strings.TrimSpace(value)
 			case "artist":
 				info.Artist = strings.TrimSpace(value)
+			case "album":
+				info.Album = strings.TrimSpace(value)
 			}
 		}
 	}

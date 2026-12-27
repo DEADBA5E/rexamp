@@ -13,10 +13,40 @@ local function style(foreground, background)
   return styles[key]
 end
 
+local function session_of(block)
+  for _, session in ipairs((rex.call("session.list", {}) or {}).sessions or {}) do
+    for _, other in ipairs((rex.call("session.list_blocks", { session_id = session.session_id }) or {}).blocks or {}) do
+      if other.block_id == block.id then return session.session_id end
+    end
+  end
+end
+
+-- ! Moving a tab to a new window is an action of the Rex app, which the server asks it to do.
+local function detach(block)
+  local apps = {}
+  for _, client in ipairs((rex.call("client.list", {}) or {}).clients or {}) do
+    if client.info and client.info.kind == "app" then apps[#apps + 1] = client.client_id end
+  end
+  -- ! A click does not say which app it came from, and moving a tab in the wrong one would be worse than nothing.
+  if #apps ~= 1 then
+    rex.log("warn", "winamp: moving the tab needs exactly one Rex app, found " .. #apps)
+    return
+  end
+  local _, problem = rex.call("client.perform", {
+    client_id = apps[1],
+    action = "client.tab.move_to_new_window",
+    session_id = session_of(block),
+    block_id = block.id,
+  })
+  if problem then rex.log("warn", "winamp: moving the tab: " .. tostring(problem)) end
+end
+
 local function receive(line)
   local message = rex.json.decode(line)
   local block = blocks[message.block]
   if not block then return end
+  -- ! Rex refuses API calls while it reads a process, so this waits for a callback of the block.
+  if message.detach then block:after(0.01, function() detach(block) end) end
   if message.height then block.cache.rows = {} end
   for y, runs in pairs(message.rows or {}) do
     local spans = {}
