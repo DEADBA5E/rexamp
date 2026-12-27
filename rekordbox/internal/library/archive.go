@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	cdb "github.com/DEADBA5E/CDB"
+	cdb "github.com/DEADBA5E/CDB/v2"
 )
 
 // ! Archived, starred and best tracks are kept in playlists with these names. A playlist can't span catalogs, so each catalog has its own.

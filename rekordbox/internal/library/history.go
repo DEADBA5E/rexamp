@@ -9,7 +9,7 @@ import (
 	"maps"
 	"slices"
 
-	cdb "github.com/DEADBA5E/CDB"
+	cdb "github.com/DEADBA5E/CDB/v2"
 )
 
 const (
@@ -180,11 +180,25 @@ func entries(ctx context.Context, q *cdb.Queries, playlist string) (map[int64]st
 	return tracks, nil
 }
 
+// ! replaceEntries leaves an entry that keeps its track and position as it is, so it keeps the columns
+// ! that a newer CDB adds, and replaces the others.
 func replaceEntries(ctx context.Context, q *cdb.Queries, playlist, catalog string, tracks map[int64]string) error {
-	if err := q.DeletePlaylistTracks(ctx, playlist); err != nil {
-		return fmt.Errorf("saving playlist: %w", err)
+	before, err := entries(ctx, q, playlist)
+	if err != nil {
+		return err
+	}
+	for at, track := range before {
+		if tracks[at] == track {
+			continue
+		}
+		if err := q.DeletePlaylistTrack(ctx, cdb.DeletePlaylistTrackParams{PlaylistUuid: playlist, Position: at}); err != nil {
+			return fmt.Errorf("saving playlist: %w", err)
+		}
 	}
 	for _, at := range slices.Sorted(maps.Keys(tracks)) {
+		if before[at] == tracks[at] {
+			continue
+		}
 		if err := q.InsertCatalogPlaylistTrack(ctx, cdb.InsertCatalogPlaylistTrackParams{
 			CatalogTrackUuid: tracks[at], CatalogUuid: catalog, PlaylistUuid: playlist, Position: at,
 		}); err != nil {

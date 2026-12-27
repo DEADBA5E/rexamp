@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	cdb "github.com/DEADBA5E/CDB"
+	cdb "github.com/DEADBA5E/CDB/v2"
 )
 
 // ! Queue is the place in a playlist that a track was started from. Number counts from 1.

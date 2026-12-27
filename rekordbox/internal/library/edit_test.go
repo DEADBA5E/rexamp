@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	cdb "github.com/DEADBA5E/CDB"
+	cdb "github.com/DEADBA5E/CDB/v2"
 )
 
 const secondTrack = `

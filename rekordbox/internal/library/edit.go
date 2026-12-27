@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	cdb "github.com/DEADBA5E/CDB"
+	cdb "github.com/DEADBA5E/CDB/v2"
 )
 
 var ErrChanged = errors.New("the playlist changed somewhere else, so nothing was saved: try again")
