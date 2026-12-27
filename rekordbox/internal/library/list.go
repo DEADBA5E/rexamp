@@ -115,7 +115,7 @@ func List(ctx context.Context, dbPath string) ([]Playlist, error) {
 
 // ! readOverviews maps each track to the PWV6 overview that waveforms picks.
 func readOverviews(ctx context.Context, db cdb.DBTX) (map[string][]byte, error) {
-	rows, err := db.QueryContext(ctx, waveforms("true"), "PWV6", "PWV7")
+	rows, err := db.QueryContext(ctx, waveforms("true", "w.kind"), "PWV6", "PWV7")
 	if err != nil {
 		return nil, err
 	}

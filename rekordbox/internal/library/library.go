@@ -108,7 +108,7 @@ func load(ctx context.Context, db cdb.DBTX, path, absolute string) (*Track, erro
 	var track string
 	var data []byte
 	var rate int64
-	err = db.QueryRowContext(ctx, waveforms("a.track_uuid = ?3"), "PWV7", "PWV6", row.TrackUuid).Scan(&track, &data, &rate)
+	err = db.QueryRowContext(ctx, waveforms("a.track_uuid = ?3", "+w.kind"), "PWV7", "PWV6", row.TrackUuid).Scan(&track, &data, &rate)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("reading waveform: %w", err)
 	}
@@ -180,13 +180,15 @@ func load(ctx context.Context, db cdb.DBTX, path, absolute string) (*Track, erro
 // ! A waveform's kind, rate and entry size are stored after its data, so reading them reads the
 // ! whole row. The query reads each row of either kind once, ranks each analysis once per track, and
 // ! leaves the freshness lookup out for the selected analysis, so a library whose selected analyses
-// ! have their waveforms reads them about as fast as one query for the selected ones would.
-func waveforms(filter string) string {
+// ! have their waveforms reads them about as fast as one query for the selected ones would. For one
+// ! track, kind is "+w.kind": its rows come by analysis, and the + keeps SQLite off the waveforms_kind
+// ! index, which without statistics it picks and then reads every row of both kinds in the library.
+func waveforms(filter, kind string) string {
 	return `WITH usable AS (
 		SELECT a.uuid, a.track_uuid, a.selected, a.version, a.analyzed_at, a.rowid AS ord,
 			min(CASE WHEN w.kind = ?1 THEN w.waveform_id END) AS waveform_id, max(w.kind = ?2) AS both_kinds
 		FROM analyses a JOIN waveforms w ON w.analysis_uuid = a.uuid
-		WHERE ` + filter + ` AND w.kind IN (?1, ?2) AND ` + usable("w") + `
+		WHERE ` + filter + ` AND ` + kind + ` IN (?1, ?2) AND ` + usable("w") + `
 		GROUP BY a.uuid
 	), ranked AS (
 		SELECT u.*, row_number() OVER (PARTITION BY u.track_uuid ORDER BY u.selected DESC,
