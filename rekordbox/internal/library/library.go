@@ -4,10 +4,13 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	cdb "github.com/DEADBA5E/CDB/v2"
@@ -105,15 +108,12 @@ func load(ctx context.Context, db cdb.DBTX, path, absolute string) (*Track, erro
 		BPM:    float64(cmp.Or(deref(row.AnalysisBpm100), deref(row.Bpm100))) / 100,
 	}
 
-	var track string
-	var data []byte
-	var rate int64
-	err = db.QueryRowContext(ctx, waveforms("a.track_uuid = ?3", "+w.kind"), "PWV7", "PWV6", row.TrackUuid).Scan(&track, &data, &rate)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	waves, err := drawableWaves(ctx, db, "a.track_uuid = ?3", "+w.kind", row.TrackUuid, "PWV7", "PWV6")
+	if err != nil {
 		return nil, fmt.Errorf("reading waveform: %w", err)
 	}
-	if err == nil {
-		t.Wave = wave.FromPWV7(data, float64(rate))
+	if w, ok := waves[row.TrackUuid]; ok {
+		t.Wave = wave.FromPWV7(w.entries, float64(w.rate))
 	}
 
 	if row.AnalysisUuid == nil {
@@ -177,13 +177,16 @@ func load(ctx context.Context, db cdb.DBTX, path, absolute string) (*Track, erro
 // ! beats, key and tempo come only from the selected analysis, but an app such as Traktor leaves that
 // ! without waveforms, and BEA7 adds them in an analysis of its own.
 // !
+// ! The query returns each track's rows whose rank, column n, ranks allows: drawableWaves asks for
+// ! the top ones, then the next for the few tracks whose top row turned out not drawable.
+// !
 // ! A waveform's kind, rate and entry size are stored after its data, so reading them reads the
 // ! whole row. The query reads each row of either kind once, ranks each analysis once per track, and
 // ! leaves the freshness lookup out for the selected analysis, so a library whose selected analyses
 // ! have their waveforms reads them about as fast as one query for the selected ones would. For one
 // ! track, kind is "+w.kind": its rows come by analysis, and the + keeps SQLite off the waveforms_kind
 // ! index, which without statistics it picks and then reads every row of both kinds in the library.
-func waveforms(filter, kind string) string {
+func waveforms(filter, kind, ranks string) string {
 	return `WITH usable AS (
 		SELECT a.uuid, a.track_uuid, a.selected, a.version, a.analyzed_at, a.rowid AS ord,
 			min(CASE WHEN w.kind = ?1 THEN w.waveform_id END) AS waveform_id, max(w.kind = ?2) AS both_kinds
@@ -199,15 +202,104 @@ func waveforms(filter, kind string) string {
 		FROM usable u
 		WHERE u.waveform_id IS NOT NULL
 	)
-	SELECT r.track_uuid, w.data, coalesce(w.rate, 0) FROM ranked r
+	SELECT r.track_uuid, r.n, w.data, w.data_packed, w.entry_bytes, w.entry_count, coalesce(w.rate, 0) FROM ranked r
 	JOIN waveforms w ON w.analysis_uuid = r.uuid AND w.waveform_id = r.waveform_id
-	WHERE r.n = 1`
+	WHERE ` + ranks
+}
+
+// ! maxCandidates is how many of a track's ranked rows drawableWaves tries at most.
+const maxCandidates = 3
+
+// ! drawableWaves picks, with waveforms, the waveform of kind first to show for each track that
+// ! analyses matching filter cover, with ?3 bound to arg. Usable has already checked a raw row, but a
+// ! packed one can turn out too short to draw, or not unpack, which only unpacking it shows. So it
+// ! reads each track's top row, and then, only for the tracks whose top row isn't drawable, the
+// ! next ones up to maxCandidates, and keeps the first that is.
+func drawableWaves(ctx context.Context, db cdb.DBTX, filter, kind string, arg any, first, second string) (map[string]drawable, error) {
+	rows, err := db.QueryContext(ctx, waveforms(filter, kind, "r.n = 1"), first, second, arg)
+	if err != nil {
+		return nil, err
+	}
+	best, failed, err := firstDrawable(rows)
+	if err != nil || len(failed) == 0 {
+		return best, err
+	}
+	tracks, err := json.Marshal(failed)
+	if err != nil {
+		return nil, err
+	}
+	rows, err = db.QueryContext(ctx, waveforms("a.track_uuid IN (SELECT value FROM json_each(?3))", "+w.kind",
+		"r.n BETWEEN 2 AND "+strconv.Itoa(maxCandidates)), first, second, string(tracks))
+	if err != nil {
+		return nil, err
+	}
+	next, _, err := firstDrawable(rows)
+	maps.Copy(best, next)
+	return best, err
 }
 
 // ! usable says whether waveform row w can be drawn: an overview spreads its entries over the track,
-// ! and a PWV7 detail needs its rate and three bytes per entry.
+// ! and a PWV7 detail needs its rate and three bytes per entry. data wins when it isn't null, as in
+// ! cdb.UnpackWaveform, so a row with short data is unusable whatever data_packed holds. A packed
+// ! row's length is known only once it is unpacked, so waveRow.entries checks it then.
 func usable(w string) string {
-	return `length(` + w + `.data) >= 3 AND (` + w + `.kind <> 'PWV7' OR (` + w + `.entry_bytes = 3 AND ` + w + `.rate > 0))`
+	return `coalesce(length(` + w + `.data) >= 3, ` + w + `.data_packed IS NOT NULL) AND (` + w + `.kind <> 'PWV7' OR (` + w + `.entry_bytes = 3 AND ` + w + `.rate > 0))`
+}
+
+// ! waveRow is a row of waveforms, which holds its entries in data or packed in dataPacked, and its
+// ! rank n among the track's rows.
+type waveRow struct {
+	track            string
+	n                int64
+	data, dataPacked []byte
+	entryBytes       *int64
+	entryCount       *int64
+	rate             int64
+}
+
+// ! drawable is a row's entries and rate, once unpacked and found drawable.
+type drawable struct {
+	entries []byte
+	rate    int64
+	n       int64
+}
+
+// ! firstDrawable reads the rows of a waveforms query and keeps, for each track, the drawable row of
+// ! lowest rank. It unpacks a row only when no row of lower rank has been kept. failed lists the
+// ! tracks that have rows but none drawable.
+func firstDrawable(rows *sql.Rows) (best map[string]drawable, failed []string, err error) {
+	defer rows.Close()
+	best = map[string]drawable{}
+	seen := map[string]bool{}
+	for rows.Next() {
+		var w waveRow
+		if err := rows.Scan(&w.track, &w.n, &w.data, &w.dataPacked, &w.entryBytes, &w.entryCount, &w.rate); err != nil {
+			return nil, nil, err
+		}
+		seen[w.track] = true
+		if kept, ok := best[w.track]; ok && kept.n < w.n {
+			continue
+		}
+		if data := w.entries(); data != nil {
+			best[w.track] = drawable{data, w.rate, w.n}
+		}
+	}
+	for track := range seen {
+		if _, ok := best[track]; !ok {
+			failed = append(failed, track)
+		}
+	}
+	return best, failed, rows.Err()
+}
+
+// ! entries unpacks the row's entries. It is nil when they are too few to draw or don't unpack, so the
+// ! track shows no waveform from this row and still plays.
+func (w *waveRow) entries() []byte {
+	data, err := cdb.UnpackWaveform(w.data, w.dataPacked, w.entryBytes, w.entryCount)
+	if err != nil || len(data) < 3 {
+		return nil
+	}
+	return data
 }
 
 func beatTime(beats []Beat, number int64) (float64, bool) {

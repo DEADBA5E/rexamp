@@ -115,22 +115,15 @@ func List(ctx context.Context, dbPath string) ([]Playlist, error) {
 
 // ! readOverviews maps each track to the PWV6 overview that waveforms picks.
 func readOverviews(ctx context.Context, db cdb.DBTX) (map[string][]byte, error) {
-	rows, err := db.QueryContext(ctx, waveforms("true", "w.kind"), "PWV6", "PWV7")
+	best, err := drawableWaves(ctx, db, "true", "w.kind", nil, "PWV6", "PWV7")
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	data := map[string][]byte{}
-	for rows.Next() {
-		var track string
-		var d []byte
-		var rate int64
-		if err := rows.Scan(&track, &d, &rate); err != nil {
-			return nil, err
-		}
-		data[track] = d
+	data := make(map[string][]byte, len(best))
+	for track, w := range best {
+		data[track] = w.entries
 	}
-	return data, rows.Err()
+	return data, nil
 }
 
 func newEntry(dbPath string, r cdb.ListTrackSummariesRow) Entry {
