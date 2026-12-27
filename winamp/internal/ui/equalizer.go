@@ -45,49 +45,51 @@ func (q *Equalizer) layout() eqLayout {
 }
 
 func (q *Equalizer) Frame() Frame {
-	rows := blank(q.width, q.height, metal)
+	c := q.colors()
+	rows := blank(q.width, q.height, c.eq.bg)
 	if q.width < 46 || q.height < 7 {
-		rows.put(0, 0, fit("The equalizer needs 46 x 7", q.width), silver)
+		rows.put(0, 0, fit("The equalizer needs 46 x 7", q.width), c.eq.text)
 		return rows
 	}
 	d, l := q.deck, q.layout()
-	rows.title("WINAMP EQUALIZER")
-	rows.button(l.on, "ON", d.EQ.On)
-	rows.button(l.preset, "‹ "+cmp.Or(d.Preset, "Custom")+" ›", false)
+	rows.title(c.eq, "WINAMP EQUALIZER")
+	rows.button(c.eq, l.on, "ON", d.EQ.On)
+	rows.button(c.eq, l.preset, "‹ "+cmp.Or(d.Preset, "Custom")+" ›", false)
 	q.drawCurve(rows, l.curve)
 	for i, r := range l.sliders {
 		q.drawSlider(rows, r, i)
-		name, fg := bandNames[i], dim
+		name, fg := bandNames[i], c.eq.label
 		if i == q.band {
-			fg = white
+			fg = c.eq.bright
 		}
 		rows.put(r.x+(4-len(name))/2, l.labels, name, fg)
 	}
 	first := l.sliders[1]
 	last := l.sliders[len(l.sliders)-1]
 	if first.x-l.sliders[0].x > 8 {
-		rows.put(first.x-4, first.y, "+12", dim)
-		rows.put(first.x-4, first.y+first.h/2, "  0", dim)
-		rows.put(first.x-4, first.y+first.h-1, "-12", dim)
+		rows.put(first.x-4, first.y, "+12", c.eq.label)
+		rows.put(first.x-4, first.y+first.h/2, "  0", c.eq.label)
+		rows.put(first.x-4, first.y+first.h-1, "-12", c.eq.label)
 	}
 	gain := fmt.Sprintf("%+.0f dB", d.Band(q.band-1))
 	if x := last.x + 4; x+len(gain) < q.width {
-		rows.put(x, first.y, gain, lcd)
+		rows.put(x, first.y, gain, c.gain)
 	}
 	return rows
 }
 
 func (q *Equalizer) drawSlider(rows Frame, r rect, i int) {
+	p := q.colors()
 	gain := q.deck.Band(i - 1)
 	at := (gain + audio.MaxGain) / (2 * audio.MaxGain)
-	hue := heat(at)
+	hue := p.band(at)
 	if !q.deck.EQ.On {
-		hue = groove
+		hue = p.bandOff
 	}
 	high := r.h * 2
 	handle := int((1-at)*float64(high-2) + 0.5)
 	for y := range high {
-		c := shade
+		c := p.empty
 		if y > handle {
 			c = hue
 		}
@@ -95,9 +97,9 @@ func (q *Equalizer) drawSlider(rows Frame, r rect, i int) {
 	}
 	for x := range r.w {
 		for y := range 2 {
-			c := silver
+			c := p.eq.thumb
 			if i == q.band {
-				c = white
+				c = p.eq.bright
 			}
 			rows.dot(r.x+x, r.y*2+handle+y, c)
 		}
@@ -108,7 +110,8 @@ func (q *Equalizer) drawCurve(rows Frame, r rect) {
 	if r.w <= 0 {
 		return
 	}
-	rows.fill(r, black)
+	p := q.colors()
+	rows.fill(r, p.curveBg)
 	eq := q.deck.EQ
 	eq.On, eq.Preamp = true, 0
 	high := r.h * 2
@@ -120,9 +123,9 @@ func (q *Equalizer) drawCurve(rows Frame, r rect) {
 		if last < 0 {
 			last = y
 		}
-		hue := heat((gain + audio.MaxGain) / (2 * audio.MaxGain))
+		hue := p.curve((gain + audio.MaxGain) / (2 * audio.MaxGain))
 		if !q.deck.EQ.On {
-			hue = dim
+			hue = p.eq.label
 		}
 		for dot := min(y, last); dot <= max(y, last); dot++ {
 			rows.dot(r.x+x, r.y*2+dot, hue)

@@ -159,36 +159,36 @@ func clock(seconds float64) string {
 }
 
 // title draws a window's title bar.
-func (rows Frame) title(text string) {
+func (rows Frame) title(c chrome, text string) {
 	if len(rows) == 0 {
 		return
 	}
 	width := len(rows[0])
-	rows.fill(rect{0, 0, width, 1}, shade)
-	rows.put(1, 0, strings.Repeat("═", max(0, width-2)), gold)
+	rows.fill(rect{0, 0, width, 1}, c.titleBg)
+	rows.put(1, 0, strings.Repeat("═", max(0, width-2)), c.titleRule)
 	text = " " + text + " "
-	rows.put((width-len(text))/2, 0, text, white)
+	rows.put((width-len(text))/2, 0, text, c.titleText)
 }
 
 // button draws a button that is lit while it is on.
-func (rows Frame) button(r rect, label string, on bool) {
-	bg, fg := raised, silver
+func (rows Frame) button(c chrome, r rect, label string, on bool) {
+	bg, fg := c.face, c.glyph
 	if on {
-		bg, fg = pressed, lcd
+		bg, fg = c.pushed, c.lit
 	}
 	rows.fill(r, bg)
 	rows.put(r.x+(r.w-utf8.RuneCountInString(label))/2, r.y+r.h/2, label, fg)
 }
 
 // slider draws a horizontal slider with its thumb at a place from 0 to 1.
-func (rows Frame) slider(r rect, at float64, track color) {
+func (rows Frame) slider(r rect, at float64, track, knob color) {
 	for x := range r.w {
 		rows.put(r.x+x, r.y, "━", track)
 	}
 	x := r.x + int(at*float64(r.w-2)+0.5)
 	for i := range 2 {
 		c := rows.at(x+i, r.y)
-		*c = cell{ch: ' ', bg: thumb}
+		*c = cell{ch: ' ', bg: knob}
 	}
 }
 

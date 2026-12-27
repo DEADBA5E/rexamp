@@ -59,15 +59,22 @@ func (s *Skin) Dominant(sp Sprite) (color.RGBA, bool) {
 }
 
 // Accent is the most common color of a sprite that stands out from a background,
-// such as the glyph on a button, or false if nothing does.
+// such as the glyph on a button. Failing that, it is the most common color that
+// differs from the background at all, and false if every pixel is the background.
 func (s *Skin) Accent(sp Sprite, bg color.RGBA) (color.RGBA, bool) {
-	var t tally
+	var strong, weak tally
 	s.visit(sp, func(c color.RGBA) {
-		if Contrast(c, bg) >= 1.6 {
-			t.add(c)
+		switch {
+		case Contrast(c, bg) >= 1.6:
+			strong.add(c)
+		case bucket(c) != bucket(bg):
+			weak.add(c)
 		}
 	})
-	return t.top()
+	if c, ok := strong.top(); ok {
+		return c, true
+	}
+	return weak.top()
 }
 
 // Has is whether the skin has a whole sprite.

@@ -56,7 +56,7 @@ func wait(d *deck.Deck) {
 
 func view(t *testing.T, kind string, d *deck.Deck, width, height int) View {
 	t.Helper()
-	v, err := New(kind, d, func() time.Time { return start })
+	v, err := New(kind, d, NewLooks(), func() time.Time { return start })
 	if err != nil {
 		t.Fatal(err)
 	}

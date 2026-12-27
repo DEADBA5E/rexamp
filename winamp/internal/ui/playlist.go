@@ -53,9 +53,10 @@ func (p *Playlist) show(i int) {
 }
 
 func (p *Playlist) Frame() Frame {
-	rows := blank(p.width, p.height, black)
+	c := p.colors()
+	rows := blank(p.width, p.height, c.listBg)
 	if p.width < 24 || p.height < 4 {
-		rows.put(0, 0, fit("The playlist needs 24 x 4", p.width), silver)
+		rows.put(0, 0, fit("The playlist needs 24 x 4", p.width), c.list)
 		return rows
 	}
 	d := p.deck
@@ -68,7 +69,7 @@ func (p *Playlist) Frame() Frame {
 		}
 	}
 	p.offset = min(max(p.offset, 0), max(0, len(d.Tracks)-p.rows()))
-	rows.title("WINAMP PLAYLIST")
+	rows.title(c.pl, "WINAMP PLAYLIST")
 	from, to := p.selection()
 	digits := len(fmt.Sprint(len(d.Tracks)))
 	for y := range p.rows() {
@@ -77,12 +78,16 @@ func (p *Playlist) Frame() Frame {
 			break
 		}
 		t := d.Tracks[i]
-		if i >= from && i < to {
-			rows.fill(rect{0, y + 1, p.width - 1, 1}, chosen)
-		}
-		fg := lcd
+		fg := c.list
 		if i == d.Current {
-			fg = white
+			fg = c.current
+		}
+		if i >= from && i < to {
+			rows.fill(rect{0, y + 1, p.width - 1, 1}, c.selected)
+			fg = c.selList
+			if i == d.Current {
+				fg = c.selCur
+			}
 		}
 		length := ""
 		if t.Seconds > 0 {
@@ -93,7 +98,7 @@ func (p *Playlist) Frame() Frame {
 		rows.put(p.width-2-len(length), y+1, length, fg)
 	}
 	if len(d.Tracks) == 0 {
-		rows.put(2, 2, fit("Press L to load a file, folder or .m3u playlist", p.width-3), dim)
+		rows.put(2, 2, fit("Press L to load a file, folder or .m3u playlist", p.width-3), c.hint)
 	}
 	p.scrollbar(rows)
 	p.footer(rows)
@@ -101,31 +106,33 @@ func (p *Playlist) Frame() Frame {
 }
 
 func (p *Playlist) scrollbar(rows Frame) {
+	c := p.colors()
 	r := rect{p.width - 1, 1, 1, p.rows()}
-	rows.fill(r, metal)
+	rows.fill(r, c.pl.bg)
 	n := len(p.deck.Tracks)
 	if n <= r.h {
 		return
 	}
 	size := max(1, r.h*r.h/n)
 	at := p.offset * (r.h - size) / (n - r.h)
-	rows.fill(rect{r.x, r.y + at, 1, size}, thumb)
+	rows.fill(rect{r.x, r.y + at, 1, size}, c.pl.thumb)
 }
 
 func (p *Playlist) footer(rows Frame) {
+	c := p.colors()
 	y := p.height - 1
-	rows.fill(rect{0, y, p.width, 1}, metal)
+	rows.fill(rect{0, y, p.width, 1}, c.pl.bg)
 	if p.prompt != "" {
 		label := map[string]string{"open": "Load: ", "add": "Add: ", "save": "Save as .m3u: ", "jump": "Jump to: "}[p.prompt]
-		x := rows.put(1, y, label, silver)
+		x := rows.put(1, y, label, c.pl.text)
 		text := []rune(p.text)
 		text = text[max(0, len(text)-(p.width-x-2)):]
-		x = rows.put(x, y, string(text), white)
-		rows.put(x, y, "█", lcd)
+		x = rows.put(x, y, string(text), c.pl.bright)
+		rows.put(x, y, "█", c.pl.bright)
 		return
 	}
 	if p.deck.Message != "" {
-		rows.put(1, y, fit(clean(p.deck.Message), p.width-2), orange)
+		rows.put(1, y, fit(clean(p.deck.Message), p.width-2), c.warn)
 		return
 	}
 	total, chosen, unknown := 0.0, 0.0, false
@@ -142,11 +149,11 @@ func (p *Playlist) footer(rows Frame) {
 		times += "+"
 	}
 	x := p.width - 2 - len(times)
-	rows.fill(rect{x - 1, y, len(times) + 2, 1}, black)
-	rows.put(x, y, times, lcd)
+	rows.fill(rect{x - 1, y, len(times) + 2, 1}, c.listBg)
+	rows.put(x, y, times, c.list)
 	for i, b := range p.buttons() {
 		if b.x+b.w < x-1 {
-			rows.button(b, footer[i].label, false)
+			rows.button(c.pl, b, footer[i].label, false)
 		}
 	}
 }

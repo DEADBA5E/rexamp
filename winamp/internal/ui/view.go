@@ -23,9 +23,12 @@ type View interface {
 
 type base struct {
 	deck          *deck.Deck
+	looks         *Looks
 	now           func() time.Time
 	width, height int
 }
+
+func (b *base) colors() *palette { return b.looks.colors }
 
 func (b *base) Resize(width, height int) { b.width, b.height = width, height }
 
@@ -63,8 +66,8 @@ func (b *base) common(key string) bool {
 	return true
 }
 
-func New(kind string, d *deck.Deck, now func() time.Time) (View, error) {
-	b := base{deck: d, now: now}
+func New(kind string, d *deck.Deck, looks *Looks, now func() time.Time) (View, error) {
+	b := base{deck: d, looks: looks, now: now}
 	switch kind {
 	case "main":
 		return &Main{base: b}, nil
@@ -74,4 +77,15 @@ func New(kind string, d *deck.Deck, now func() time.Time) (View, error) {
 		return &Playlist{base: b, cursor: max(0, d.Current), mark: -1, playing: -1}, nil
 	}
 	return nil, fmt.Errorf("unknown block: %s", kind)
+}
+
+// Height is how many rows a block of a width needs to show all of itself.
+func Height(kind string, width int, pixels bool) int {
+	switch kind {
+	case "main":
+		return 12
+	case "equalizer":
+		return 12
+	}
+	return 10
 }

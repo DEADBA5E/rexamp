@@ -69,6 +69,7 @@ type block struct {
 // ! One goroutine runs the host and its deck, so nothing in them needs a lock.
 type host struct {
 	deck   *deck.Deck
+	looks  *ui.Looks
 	send   func(update) error
 	blocks map[string]*block
 }
@@ -83,7 +84,7 @@ func (h *host) receive(m message) {
 	}
 	b := h.blocks[m.Block]
 	if m.View != "" {
-		view, err := ui.New(m.View, h.deck, time.Now)
+		view, err := ui.New(m.View, h.deck, h.looks, time.Now)
 		if err != nil {
 			slog.Error("opening block", "err", err)
 			return
@@ -253,6 +254,7 @@ func serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	encoder.SetEscapeHTML(false)
 	h := &host{
 		deck:   deck.New(ctx, engine(), filepath.Join(config, "rexwinamp", "winamp.json")),
+		looks:  ui.NewLooks(),
 		blocks: map[string]*block{},
 		send: func(u update) error {
 			if err := encoder.Encode(u); err != nil {

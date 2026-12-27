@@ -10,6 +10,7 @@ import (
 
 	"rexwinamp/internal/audio"
 	"rexwinamp/internal/deck"
+	"rexwinamp/internal/ui"
 )
 
 func testHost(t *testing.T) (*host, map[string][]update) {
@@ -21,6 +22,7 @@ func testHost(t *testing.T) (*host, map[string][]update) {
 	}
 	return &host{
 		deck:   deck.New(t.Context(), engine, ""),
+		looks:  ui.NewLooks(),
 		blocks: map[string]*block{},
 		send:   func(u update) error { sent[u.Block] = append(sent[u.Block], u); return nil },
 	}, sent

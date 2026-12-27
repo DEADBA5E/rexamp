@@ -17,9 +17,11 @@ var (
 	MainSize = image.Pt(275, 116)
 
 	MainBackground = sprite("main", 0, 0, 275, 116)
-	Title          = sprite("titlebar", 27, 0, 275, 14)
-	TitleDimmed    = sprite("titlebar", 27, 15, 275, 14)
-	Clutterbar     = sprite("titlebar", 304, 0, 8, 43)
+	// Screen is the display of the clock and the visualization, which main.bmp leaves empty.
+	Screen      = sprite("main", 24, 26, 76, 33)
+	Title       = sprite("titlebar", 27, 0, 275, 14)
+	TitleDimmed = sprite("titlebar", 27, 15, 275, 14)
+	Clutterbar  = sprite("titlebar", 304, 0, 8, 43)
 
 	Playing = sprite("playpaus", 0, 0, 9, 9)
 	Paused  = sprite("playpaus", 9, 0, 9, 9)

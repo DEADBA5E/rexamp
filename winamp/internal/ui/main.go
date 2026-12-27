@@ -81,13 +81,13 @@ var digits = map[rune][5]string{
 	'-': {"  ", "  ", "##", "  ", "  "},
 }
 
-func (rows Frame) digits(x, y int, text string) {
+func (rows Frame) digits(x, y int, text string, ink color) {
 	for _, r := range text {
 		shape := digits[r]
 		for dy, line := range shape {
 			for dx, dot := range line {
 				if dot == '#' {
-					rows.dot(x+dx, y*2+1+dy, lcd)
+					rows.dot(x+dx, y*2+1+dy, ink)
 				}
 			}
 		}
@@ -103,48 +103,49 @@ func (m *Main) position() float64 {
 }
 
 func (m *Main) Frame() Frame {
-	rows := blank(m.width, m.height, metal)
+	c := m.colors()
+	rows := blank(m.width, m.height, c.main.bg)
 	if m.width < 40 || m.height < 8 {
-		rows.put(0, 0, fit("Winamp needs 40 x 8", m.width), silver)
+		rows.put(0, 0, fit("Winamp needs 40 x 8", m.width), c.main.text)
 		return rows
 	}
 	l, d := m.layout(), m.deck
-	rows.title("WINAMP")
-	rows.fill(l.lcd, black)
+	rows.title(c.main, "WINAMP")
+	rows.fill(l.lcd, c.screen)
 	m.drawTime(rows, l)
 	m.drawDisplay(rows, l.vis)
 
-	rows.fill(l.title, black)
-	rows.put(l.title.x, l.title.y, m.marquee(l.title.w), lcd)
+	rows.fill(l.title, c.marqueeBg)
+	rows.put(l.title.x, l.title.y, m.marquee(l.title.w), c.marquee)
 	m.drawInfo(rows, l.info)
-	rows.put(l.volume.x-4, l.volume.y, "VOL", dim)
-	rows.slider(l.volume, float64(d.Volume)/100, heat(float64(d.Volume)/100))
-	rows.put(l.balance.x-4, l.balance.y, "BAL", dim)
-	rows.slider(l.balance, float64(d.Balance+100)/200, heat(math.Abs(float64(d.Balance))/100))
+	rows.put(l.volume.x-4, l.volume.y, "VOL", c.main.label)
+	rows.slider(l.volume, float64(d.Volume)/100, c.volume(float64(d.Volume)/100), c.knob)
+	rows.put(l.balance.x-4, l.balance.y, "BAL", c.main.label)
+	rows.slider(l.balance, float64(d.Balance+100)/200, c.balance(math.Abs(float64(d.Balance))/100), c.knob)
 
 	at := 0.0
 	if length := d.Length(); length > 0 && d.State() != deck.Stopped {
 		at = min(m.position()/length, 1)
 	}
-	rows.fill(l.seek, shade)
-	rows.slider(l.seek, at, groove)
+	rows.fill(l.seek, c.grooveBg)
+	rows.slider(l.seek, at, c.groove, c.main.thumb)
 	active := map[deck.State]string{deck.Playing: "x", deck.Paused: "c", deck.Stopped: "v"}[d.State()]
 	for i, b := range transport {
-		rows.button(l.buttons[i], b.label, b.key == active)
+		rows.button(c.main, l.buttons[i], b.label, b.key == active)
 	}
-	rows.button(l.shuffle, "SHUFFLE", d.Shuffle)
-	rows.button(l.repeat, "REPEAT", d.Repeat)
+	rows.button(c.main, l.shuffle, "SHUFFLE", d.Shuffle)
+	rows.button(c.main, l.repeat, "REPEAT", d.Repeat)
 	if x := l.repeat.x + l.repeat.w + 2; m.width-x > 10 {
 		brand := "⚡ rexamp"
-		rows.put(m.width-1-utf8.RuneCountInString(brand)-1, l.repeat.y+l.repeat.h/2, brand, gold)
+		rows.put(m.width-1-utf8.RuneCountInString(brand)-1, l.repeat.y+l.repeat.h/2, brand, c.brand)
 	}
 	return rows
 }
 
 func (m *Main) drawTime(rows Frame, l mainLayout) {
-	d := m.deck
+	d, c := m.deck, m.colors()
 	sign := map[deck.State]string{deck.Playing: "▶", deck.Paused: "‖", deck.Stopped: "■"}[d.State()]
-	rows.put(l.time.x, l.time.y+1, sign, lcd)
+	rows.put(l.time.x, l.time.y+1, sign, c.sign)
 	if d.State() == deck.Stopped {
 		return
 	}
@@ -161,7 +162,7 @@ func (m *Main) drawTime(rows Frame, l mainLayout) {
 	for _, r := range text {
 		width += len(digits[r][0]) + 1
 	}
-	rows.digits(l.time.x+l.time.w-width, l.time.y, text)
+	rows.digits(l.time.x+l.time.w-width, l.time.y, text, c.digits)
 }
 
 func (m *Main) marquee(width int) string {
@@ -215,21 +216,22 @@ func (m *Main) drawInfo(rows Frame, r rect) {
 	if t.Rate > 0 {
 		frequency = fmt.Sprintf("%2d", t.Rate/1000)
 	}
+	c := m.colors()
 	x := r.x
 	for _, part := range []string{rate, "kbps", frequency, "kHz"} {
 		w := utf8.RuneCountInString(part)
-		fg := dim
+		fg := c.main.label
 		if part == rate || part == frequency {
-			rows.fill(rect{x, r.y, w, 1}, black)
-			fg = lcd
+			rows.fill(rect{x, r.y, w, 1}, c.marqueeBg)
+			fg = c.marquee
 		}
 		x = rows.put(x, r.y, part, fg) + 1
 	}
 	on := func(lit bool) color {
 		if lit {
-			return lcd
+			return c.on
 		}
-		return raised
+		return c.off
 	}
 	if x+13 <= r.x+r.w {
 		x = r.x + r.w - 11
@@ -262,14 +264,15 @@ func (m *Main) drawDisplay(rows Frame, r rect) {
 
 func (m *Main) drawSpectrum(rows Frame, r rect) {
 	m.analyzer.update(m.deck, r.w, m.now())
+	c := m.colors()
 	high := r.h * 2
 	for x := range r.w {
 		top := int(m.analyzer.bars[x]*float64(high) + 0.5)
 		for y := range top {
-			rows.dot(r.x+x, r.y*2+high-1-y, heat(float64(y)/float64(max(1, high-1))))
+			rows.dot(r.x+x, r.y*2+high-1-y, c.bars(float64(y)/float64(max(1, high-1))))
 		}
 		if peak := int(m.analyzer.peaks[x]*float64(high) + 0.5); peak > top && peak <= high {
-			rows.dot(r.x+x, r.y*2+high-peak, silver)
+			rows.dot(r.x+x, r.y*2+high-peak, c.peak)
 		}
 	}
 }
@@ -293,7 +296,7 @@ func (m *Main) drawScope(rows Frame, r rect) {
 				c.ch = 0x2800
 			}
 			c.ch |= bits[dot%4][x%2]
-			c.fg = lcd
+			c.fg = m.colors().scope
 		}
 		last = y
 	}
