@@ -21,7 +21,7 @@ func TestShrinkAveragesAreas(t *testing.T) {
 		t.Errorf("got %06x %06x", int32(got[0][0]), int32(got[0][1]))
 	}
 	f, p := halfBlocks(c.RGBA, 4, 1, 0x123456)
-	if p.scale != 1 || f[0][0].ch != ' ' || f[0][0].bg != 0xffffff || f[0][2].bg != 0x804020 {
+	if p.sx != 1 || p.sy != 1 || f[0][0].ch != ' ' || f[0][0].bg != 0xffffff || f[0][2].bg != 0x804020 {
 		t.Errorf("half blocks %+v at %+v", f[0], p)
 	}
 }
@@ -138,6 +138,34 @@ func TestPixelsAtEverySize(t *testing.T) {
 			f := m.Frame()
 			if len(f) != height || height > 0 && len(f[0]) != width {
 				t.Fatalf("%dx%d drew %d rows", width, height, len(f))
+			}
+		}
+	}
+}
+
+// A block a little off the skin's shape is filled by stretching, and one far off it keeps a margin.
+func TestPlacementStretches(t *testing.T) {
+	size := skin.MainSize
+	fit := place(size, 275, 58)
+	if fit.sx != 1 || fit.sy != 1 || fit.w != 275 || fit.h != 116 {
+		t.Errorf("the skin's own size placed as %+v", fit)
+	}
+	wide := place(size, 320, 58)
+	if wide.w != 320 || wide.h != 116 || wide.ox != 0 {
+		t.Errorf("a slightly wide block placed as %+v, want it filled", wide)
+	}
+	tall := place(size, 275, 68)
+	if tall.w != 275 || tall.h != 136 {
+		t.Errorf("a slightly tall block placed as %+v, want it filled", tall)
+	}
+	far := place(size, 600, 58)
+	if far.sx != maxStretch || far.w >= 600 || far.ox == 0 {
+		t.Errorf("a far wider block placed as %+v, want at most %v stretch and a margin", far, maxStretch)
+	}
+	for _, p := range []placement{wide, tall, far} {
+		for _, cell := range [][2]int{{p.ox, 0}, {p.ox + p.w - 1, p.h/2 - 1}} {
+			if x, y := p.native(cell[0], cell[1]); x < 0 || y < 0 || x >= float64(size.X) || y >= float64(size.Y) {
+				t.Errorf("%+v: cell %v maps outside the skin, to %.1f,%.1f", p, cell, x, y)
 			}
 		}
 	}

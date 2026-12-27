@@ -14,21 +14,27 @@ import (
 // placement is where a bitmap goes in a block: scaled to fit, in the middle of its width, at the top.
 // A cell is one pixel wide and two high.
 type placement struct {
-	scale  float64
+	sx, sy float64 // cells' pixels per bitmap pixel, across and down
 	ox, oy int
 	w, h   int // size in pixels after scaling
 }
 
+// ! maxStretch is how much further one axis may scale than the other to fill the block. A cell's shape
+// ! depends on the font, so the skin is never exactly square anyway, and a little stretch beats a margin.
+const maxStretch = 1.25
+
 func place(size image.Point, cols, rows int) placement {
-	scale := min(float64(cols)/float64(size.X), float64(rows*2)/float64(size.Y))
-	w := max(1, int(float64(size.X)*scale+0.5))
-	h := max(1, int(float64(size.Y)*scale+0.5))
-	return placement{scale: scale, ox: (cols - w) / 2, w: w, h: h}
+	across, down := float64(cols)/float64(size.X), float64(rows*2)/float64(size.Y)
+	even := min(across, down)
+	sx, sy := min(across, even*maxStretch), min(down, even*maxStretch)
+	w := max(1, int(float64(size.X)*sx+0.5))
+	h := max(1, int(float64(size.Y)*sy+0.5))
+	return placement{sx: sx, sy: sy, ox: (cols - w) / 2, w: w, h: h}
 }
 
 // native is the pixel of the bitmap under the middle of a cell.
 func (p placement) native(x, y int) (float64, float64) {
-	return (float64(x-p.ox) + 0.5) / p.scale, (float64(y*2-p.oy) + 1) / p.scale
+	return (float64(x-p.ox) + 0.5) / p.sx, (float64(y*2-p.oy) + 1) / p.sy
 }
 
 // shrink scales a bitmap to w by h pixels, each the average of the area it covers.
