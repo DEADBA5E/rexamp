@@ -30,6 +30,8 @@ type line struct {
 	step    int
 	off     float64
 	held    bool
+	// shown is the step that was played last, or -1.
+	shown int
 }
 
 type Engine struct {
@@ -43,6 +45,11 @@ type Engine struct {
 	event    int
 	lines    [units]line
 	control  int
+	// ! A knob that was turned during a song stays put until it stops, although the song would move it.
+	turned [song.Params]bool
+	peaks  [units]float64
+	// jam counts down the samples of a note that is played while the song is stopped.
+	jam [2]int
 
 	bass  [2]*synth.Bass
 	drums *synth.Drums
@@ -51,16 +58,91 @@ type Engine struct {
 }
 
 func New(s *song.Song) *Engine {
-	return &Engine{song: s, knobs: s.Knobs, bass: [2]*synth.Bass{synth.NewBass(), synth.NewBass()}, drums: synth.NewDrums(), echo: newEcho()}
+	e := &Engine{song: s, bass: [2]*synth.Bass{synth.NewBass(), synth.NewBass()}, drums: synth.NewDrums(), echo: newEcho()}
+	e.rewind()
+	return e
+}
+
+// rewind puts the knobs where the song starts.
+func (e *Engine) rewind() {
+	e.position, e.event = 0, 0
+	for p, v := range e.song.Knobs {
+		if !e.turned[p] {
+			e.knobs[p] = v
+		}
+	}
+	e.turn()
+	for u := range e.lines {
+		e.lines[u] = line{pattern: int(e.knobs[unitKnobs[u]+song.Pattern]), off: math.Inf(1), shown: -1}
+	}
+}
+
+// SetSong swaps in an edited song. Knobs that the edit turned move at once.
+func (e *Engine) SetSong(s *song.Song) {
+	before := e.song
+	e.song = s
+	for p, v := range s.Knobs {
+		if v != before.Knobs[p] {
+			e.knobs[p] = v
+		}
+	}
+	if s.Arranged != before.Arranged {
+		e.turned = [song.Params]bool{}
+	}
+	if s.Arranged {
+		e.end = float64(s.Bars * stepsPerBar)
+	} else {
+		e.end = math.Inf(1)
+	}
+}
+
+// Turn moves a knob without changing the song. It stays there until playback stops.
+func (e *Engine) Turn(p song.Param, v uint8) { e.knobs[p], e.turned[p] = v, true }
+
+// Knobs are where the knobs are now, which in an arranged song is not where they start.
+func (e *Engine) Knobs() song.Knobs { return e.knobs }
+
+// Note plays a bass note for as long as a step, outside the pattern.
+func (e *Engine) Note(u int, n song.Note) {
+	e.bass[u].Note(int(n.Pitch), n.Accent, false)
+	e.lines[u].off = e.position + gate
+	if !e.playing {
+		e.jam[u] = int(gate * e.samplesPerStep())
+	}
+}
+
+// Hit plays a drum outside the pattern.
+func (e *Engine) Hit(s song.Sound) { e.drums.Hit(song.Hits(0).With(s), e.drumKnob) }
+
+// Line is where a unit is: its pattern, and the step it played last, or -1.
+type Line struct{ Pattern, Step int }
+
+// State is what the blocks show of the engine.
+type State struct {
+	Playing  bool
+	Position float64
+	Lines    [units]Line
+	Knobs    song.Knobs
+	Peaks    [units]float64
+}
+
+// State also starts a new measurement of the peaks.
+func (e *Engine) State() State {
+	s := State{Playing: e.playing, Position: e.position, Knobs: e.knobs, Peaks: e.peaks}
+	for u, l := range e.lines {
+		s.Lines[u] = Line{Pattern: l.pattern, Step: l.shown}
+		if !e.playing {
+			s.Lines[u] = Line{Pattern: int(e.knobs[unitKnobs[u]+song.Pattern]), Step: -1}
+		}
+	}
+	e.peaks = [units]float64{}
+	return s
 }
 
 // Play starts from the beginning.
 func (e *Engine) Play() {
-	e.knobs, e.position, e.event, e.playing = e.song.Knobs, 0, 0, true
-	e.turn()
-	for u := range e.lines {
-		e.lines[u] = line{pattern: int(e.knobs[unitKnobs[u]+song.Pattern]), off: math.Inf(1)}
-	}
+	e.rewind()
+	e.playing = true
 	for p, v := range e.knobs {
 		e.smooth[p] = float64(v) / song.MaxValue
 	}
@@ -74,9 +156,12 @@ func (e *Engine) Play() {
 // StopAfter ends playback at a bar.
 func (e *Engine) StopAfter(bars int) { e.end = float64(bars * stepsPerBar) }
 
-// Stop lets notes and echoes ring out.
+// Stop lets notes and echoes ring out. Stopping again ends the echoes too.
 func (e *Engine) Stop() {
-	e.playing = false
+	if !e.playing {
+		clear(e.echo.line)
+	}
+	e.playing, e.turned = false, [song.Params]bool{}
 	for _, b := range e.bass {
 		b.Release()
 	}
@@ -92,7 +177,9 @@ func (e *Engine) turn() {
 	const ticksPerStep = song.TicksPerBar / stepsPerBar
 	for e.event < len(e.song.Events) && float64(e.song.Events[e.event].At) <= e.position*ticksPerStep {
 		next := e.song.Events[e.event]
-		e.knobs[next.Param] = next.Value
+		if !e.turned[next.Param] {
+			e.knobs[next.Param] = next.Value
+		}
 		e.event++
 	}
 }
@@ -127,10 +214,11 @@ func (e *Engine) advance() {
 		}
 		e.choose(u, length)
 		length, _ = e.shape(u, l.pattern)
-		if at := (l.step - l.start) % length; u == drums {
-			e.hit(at)
+		l.shown = (l.step - l.start) % length
+		if u == drums {
+			e.hit(l.shown)
 		} else {
-			e.note(u, at)
+			e.note(u, l.shown)
 		}
 		l.step++
 	}
@@ -212,6 +300,13 @@ func (e *Engine) next() (left, right float64) {
 			e.position += 1 / e.samplesPerStep()
 		}
 	}
+	for u, left := range e.jam {
+		if left > 0 && !e.playing {
+			if e.jam[u]--; left == 1 {
+				e.bass[u].Release()
+			}
+		}
+	}
 	if e.control == 0 {
 		e.steer()
 		e.control = controlEvery
@@ -238,6 +333,7 @@ func (e *Engine) next() (left, right float64) {
 		}
 		level := e.smooth[at+song.Level]
 		x *= level * level
+		e.peaks[u] = max(e.peaks[u], math.Abs(x))
 		send := e.smooth[at+song.Send]
 		toEcho += x * send * send * send * send
 		l, r := pan(x, e.smooth[at+song.Pan])

@@ -95,6 +95,36 @@ func TestPatternsLoopAndChange(t *testing.T) {
 	}
 }
 
+func TestTurnedKnobsStayUntilStop(t *testing.T) {
+	s := quiet()
+	p := song.Bass1 + song.Cutoff
+	s.Arranged, s.Bars = true, 4
+	s.Events = []song.Event{{At: 0, Param: p, Value: 10}, {At: 8, Param: p, Value: 20}}
+	e := New(s)
+	out := make([]int16, 2*synth.SampleRate)
+	e.Play()
+	e.Turn(p, 99)
+	e.Mix(out)
+	if e.Knobs()[p] != 99 {
+		t.Errorf("the song moved a turned knob to %d", e.Knobs()[p])
+	}
+	e.Stop()
+	e.Play()
+	e.Mix(out)
+	if e.Knobs()[p] != 20 {
+		t.Errorf("after a stop the knob is at %d", e.Knobs()[p])
+	}
+}
+
+func TestJammedNotesEnd(t *testing.T) {
+	e := New(quiet())
+	e.Note(0, song.Note{On: true})
+	e.Mix(make([]int16, 2*synth.SampleRate))
+	if e.bass[0].Sounding() {
+		t.Error("a jammed note never ends")
+	}
+}
+
 func TestMutedAndEmptyUnitsAreSilent(t *testing.T) {
 	t.Parallel()
 	s := quiet()

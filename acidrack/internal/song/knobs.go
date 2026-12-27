@@ -168,6 +168,9 @@ func DefaultKnobs() (k Knobs) {
 
 func (p Param) String() string { return specs[p].name }
 
+// Range is the lowest and highest value the knob can have.
+func (p Param) Range() (low, high uint8) { return specs[p].min, specs[p].max }
+
 // Clamp is the nearest value the knob can have.
 func (p Param) Clamp(v uint8) uint8 { return min(max(v, specs[p].min), specs[p].max) }
 
@@ -178,7 +181,8 @@ func (p Param) check(v uint8) error {
 	return nil
 }
 
-func paramNamed(name string) (Param, error) {
+// ParamNamed finds a knob by a name such as bass1.cutoff.
+func ParamNamed(name string) (Param, error) {
 	for p, s := range specs {
 		if s.name == name {
 			return Param(p), nil

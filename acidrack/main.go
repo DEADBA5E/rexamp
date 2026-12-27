@@ -1,25 +1,36 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 
 	"acidrack/internal/demo"
 )
 
-const usage = `usage: acidrack demo FILE.json          write a short example song
-       acidrack render FILE OUT.wav     FILE is a .json song or a ReBirth .rbs song
+const usage = `usage: acidrack open FILE              open a .json song or a ReBirth .rbs song in a new Rex tab
+       acidrack demo FILE.json         write a short example song
+       acidrack render FILE OUT.wav
+       acidrack serve                  (run by the Rex blocks)
 `
 
 func main() {
 	flag.Usage = func() { fmt.Fprint(flag.CommandLine.Output(), usage) }
 	flag.Parse()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
 	var err error
 	switch args := flag.Args(); {
+	case len(args) == 2 && args[0] == "open":
+		err = openTab(ctx, args[1])
+	case len(args) == 1 && args[0] == "serve":
+		err = serve(ctx, os.Stdin, os.Stdout)
 	case len(args) == 2 && args[0] == "demo":
 		err = writeDemo(args[1])
 	case len(args) == 3 && args[0] == "render":

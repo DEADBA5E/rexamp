@@ -144,3 +144,11 @@ func Song() *song.Song {
 	slices.SortStableFunc(s.Events, func(x, y song.Event) int { return cmp.Compare(x.At, y.At) })
 	return s
 }
+
+// Starter is what a new song begins with: the demo's sounds and patterns, without its arrangement.
+func Starter(title string) *song.Song {
+	s := Song()
+	s.Title, s.Arranged, s.Bars, s.Events = title, false, 0, nil
+	s.Knobs[song.Drums+song.Pattern] = full
+	return s
+}

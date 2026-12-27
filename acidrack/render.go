@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -11,7 +10,7 @@ import (
 	"strings"
 
 	"acidrack/internal/engine"
-	"acidrack/internal/rbs"
+	"acidrack/internal/rack"
 	"acidrack/internal/song"
 	"acidrack/internal/synth"
 )
@@ -21,22 +20,6 @@ const (
 	patternBars = 8
 	frameSize   = 4
 )
-
-// load reads a song in either format, and says what it had to leave out.
-func load(path string) (s *song.Song, skipped []string, err error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, nil, fmt.Errorf("opening song: %w", err)
-	}
-	switch {
-	case rbs.Is(data):
-		return rbs.Parse(data)
-	case bytes.HasPrefix(data, []byte("MThd")):
-		return nil, nil, errors.New("opening song: MIDI files and ReBirth 1 songs are not supported")
-	}
-	s, err = song.Parse(data)
-	return s, nil, err
-}
 
 func writeWAV(w io.Writer, s *song.Song) error {
 	bars := patternBars
@@ -71,7 +54,7 @@ func writeWAV(w io.Writer, s *song.Song) error {
 }
 
 func render(from, to string) error {
-	s, skipped, err := load(from)
+	s, skipped, err := rack.Read(from)
 	if err != nil {
 		return err
 	}

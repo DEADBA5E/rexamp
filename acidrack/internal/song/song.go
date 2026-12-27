@@ -90,11 +90,18 @@ type Song struct {
 	Shuffle uint8
 	// Arranged songs follow Events. The others repeat the patterns that the knobs choose.
 	Arranged bool
-	Bars     int
-	Knobs    Knobs
-	Bass     [2][Patterns]BassPattern
-	Drums    [Patterns]DrumPattern
-	Events   []Event
+	// Bars is how long the arrangement is, or 0 without one.
+	Bars   int
+	Knobs  Knobs
+	Bass   [2][Patterns]BassPattern
+	Drums  [Patterns]DrumPattern
+	Events []Event
+}
+
+// Clone is a copy to edit. The two share their events, which are only ever replaced as a whole.
+func (s *Song) Clone() *Song {
+	c := *s
+	return &c
 }
 
 func New(title string) *Song {

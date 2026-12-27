@@ -11,16 +11,17 @@ import (
 const version = 1
 
 type file struct {
-	Version int                    `json:"acidrack"`
-	Title   string                 `json:"title"`
-	Tempo   float64                `json:"tempo"`
-	Shuffle uint8                  `json:"shuffle"`
-	Bars    int                    `json:"bars,omitempty"`
-	Knobs   map[string]uint8       `json:"knobs"`
-	Bass1   map[string]bassPattern `json:"bass1"`
-	Bass2   map[string]bassPattern `json:"bass2"`
-	Drums   map[string]drumPattern `json:"drums"`
-	Events  []event                `json:"events,omitempty"`
+	Version  int                    `json:"acidrack"`
+	Title    string                 `json:"title"`
+	Tempo    float64                `json:"tempo"`
+	Shuffle  uint8                  `json:"shuffle"`
+	Arranged bool                   `json:"arranged"`
+	Bars     int                    `json:"bars,omitempty"`
+	Knobs    map[string]uint8       `json:"knobs"`
+	Bass1    map[string]bassPattern `json:"bass1"`
+	Bass2    map[string]bassPattern `json:"bass2"`
+	Drums    map[string]drumPattern `json:"drums"`
+	Events   []event                `json:"events,omitempty"`
 }
 
 type bassPattern struct {
@@ -153,11 +154,8 @@ func (f drumPattern) decode() (p DrumPattern, err error) {
 // Encode writes the song as JSON. Patterns that are still empty are left out.
 func (s *Song) Encode() ([]byte, error) {
 	f := file{
-		Version: version, Title: s.Title, Tempo: s.Tempo, Shuffle: s.Shuffle, Knobs: map[string]uint8{},
+		Version: version, Title: s.Title, Tempo: s.Tempo, Shuffle: s.Shuffle, Arranged: s.Arranged, Bars: s.Bars, Knobs: map[string]uint8{},
 		Bass1: map[string]bassPattern{}, Bass2: map[string]bassPattern{}, Drums: map[string]drumPattern{},
-	}
-	if s.Arranged {
-		f.Bars = s.Bars
 	}
 	for p, v := range s.Knobs {
 		f.Knobs[Param(p).String()] = v
@@ -195,9 +193,9 @@ func Parse(data []byte) (*Song, error) {
 		return nil, errors.New("reading song: it was made by a newer acidrack")
 	}
 	s := New(f.Title)
-	s.Tempo, s.Shuffle, s.Bars, s.Arranged = f.Tempo, f.Shuffle, f.Bars, f.Bars != 0
+	s.Tempo, s.Shuffle, s.Bars, s.Arranged = f.Tempo, f.Shuffle, f.Bars, f.Arranged
 	for name, v := range f.Knobs {
-		p, err := paramNamed(name)
+		p, err := ParamNamed(name)
 		if err != nil {
 			return nil, fmt.Errorf("reading song: %w", err)
 		}
@@ -224,7 +222,7 @@ func Parse(data []byte) (*Song, error) {
 		}
 	}
 	for _, e := range f.Events {
-		p, err := paramNamed(e.Knob)
+		p, err := ParamNamed(e.Knob)
 		if err != nil {
 			return nil, fmt.Errorf("reading song: %w", err)
 		}

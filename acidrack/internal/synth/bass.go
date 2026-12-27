@@ -71,6 +71,9 @@ func (b *Bass) Note(semitone int, accent, tied bool) {
 	b.setFall()
 }
 
+// Sounding is false once a note has died away.
+func (b *Bass) Sounding() bool { return b.gate || b.level > 0 }
+
 func (b *Bass) Release() { b.gate = false }
 
 func (b *Bass) Set(k BassKnobs) {
