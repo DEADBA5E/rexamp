@@ -60,3 +60,34 @@ INSERT INTO catalog_playlist_tracks (catalog_uuid, playlist_uuid, catalog_track_
 		})
 	}
 }
+
+func TestListOverviewsOfEachTrack(t *testing.T) {
+	path := newLibrary(t)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(t.Context(), `
+INSERT INTO tracks (uuid, title, duration) VALUES ('t2', 'Fallback', 2), ('t3', 'None', 2);
+UPDATE tracks SET duration = 2;
+INSERT INTO catalog_tracks (uuid, catalog_uuid, track_uuid, provider, file_path) VALUES ('ct2', 'c', 't2', 'file', 'two.flac'), ('ct3', 'c', 't3', 'file', 'three.flac');
+INSERT INTO analyses (uuid, track_uuid, selected) VALUES ('s2', 't2', 1), ('s3', 't3', 1);
+INSERT INTO analyses (uuid, track_uuid, version, analyzed_at) VALUES ('b2', 't2', '1', '2027-01-01T00:00:00Z');
+INSERT INTO waveforms (analysis_uuid, waveform_id, kind, entry_bytes, data) VALUES ('a', 1, 'PWV6', 3, x'010000'), ('b2', 1, 'PWV6', 3, x'020000');`); err != nil {
+		t.Fatal(err)
+	}
+	lists, err := List(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]uint8{"t": 1, "t2": 2, "t3": 0}
+	if len(lists[0].Entries) != len(want) {
+		t.Fatalf("got %d tracks, want %d", len(lists[0].Entries), len(want))
+	}
+	for _, e := range lists[0].Entries {
+		if got := firstBand(e.Overview); got != want[e.ID] {
+			t.Errorf("%s: overview from analysis %d, want %d", e.ID, got, want[e.ID])
+		}
+	}
+}

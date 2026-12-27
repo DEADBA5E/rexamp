@@ -65,13 +65,9 @@ func List(ctx context.Context, dbPath string) ([]Playlist, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listing library: %w", err)
 	}
-	waves, err := q.ListSelectedWaveforms(ctx, new("PWV6"))
+	overviews, err := readOverviews(ctx, db)
 	if err != nil {
 		return nil, fmt.Errorf("listing waveforms: %w", err)
-	}
-	overviews := map[string][]byte{}
-	for _, w := range waves {
-		overviews[w.AnalysisUuid] = w.Data
 	}
 	marked, err := readMarks(ctx, q)
 	if err != nil {
@@ -89,7 +85,7 @@ func List(ctx context.Context, dbPath string) ([]Playlist, error) {
 	seen := map[string]bool{}
 	// ! A track has a row per playlist that holds it, and its overview is decoded once for all of them.
 	type decoded struct {
-		analysis string
+		track    string
 		duration float64
 	}
 	waveOf := map[decoded]*wave.Wave{}
@@ -99,10 +95,10 @@ func List(ctx context.Context, dbPath string) ([]Playlist, error) {
 		}
 		e := newEntry(dbPath, r)
 		marked.mark(&e)
-		key := decoded{deref(r.AnalysisUuid), e.Duration}
+		key := decoded{r.TrackUuid, e.Duration}
 		w, ok := waveOf[key]
 		if !ok {
-			w = wave.FromPWV6(overviews[key.analysis], e.Duration)
+			w = wave.FromPWV6(overviews[key.track], e.Duration)
 			waveOf[key] = w
 		}
 		e.Overview = w
@@ -115,6 +111,26 @@ func List(ctx context.Context, dbPath string) ([]Playlist, error) {
 		}
 	}
 	return lists, nil
+}
+
+// ! readOverviews maps each track to the PWV6 overview that waveforms picks.
+func readOverviews(ctx context.Context, db cdb.DBTX) (map[string][]byte, error) {
+	rows, err := db.QueryContext(ctx, waveforms("true"), "PWV6", "PWV7")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	data := map[string][]byte{}
+	for rows.Next() {
+		var track string
+		var d []byte
+		var rate int64
+		if err := rows.Scan(&track, &d, &rate); err != nil {
+			return nil, err
+		}
+		data[track] = d
+	}
+	return data, rows.Err()
 }
 
 func newEntry(dbPath string, r cdb.ListTrackSummariesRow) Entry {
