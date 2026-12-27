@@ -31,6 +31,9 @@ type base struct {
 
 func (b *base) colors() *palette {
 	b.looks.sync(b.deck)
+	if b.looks.custom != nil {
+		return b.looks.custom
+	}
 	return b.looks.colors
 }
 

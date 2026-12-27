@@ -124,6 +124,14 @@ local function revive()
   end
 end
 
+-- ! A method returns its result at once, which the helper can't give, so another run of the binary does.
+local function ask(method, given)
+  local result, problem = rex.exec({ binary, "ask", method, rex.json.encode(given) })
+  if not result then error(problem, 0) end
+  if not result.ok then error((result.stderr:gsub("%s+$", "")), 0) end
+  return rex.json.decode(result.stdout)
+end
+
 local function draw(self, frame)
   if frame.width ~= self.cache.width or frame.height ~= self.cache.height then
     self.cache.width, self.cache.height = frame.width, frame.height
@@ -218,8 +226,36 @@ local function winamp(view, title, description)
     function(a) return { volume = math.floor(a.percent) } end)
   method("key", "Presses a key in this block, such as x, space or ctrl+s.", { key = "string" },
     function(a) return { key = a.key } end)
-  method("skin", "Shows a Winamp 2 skin by its name in the skins folder or its path, or no skin for an empty name. pixels draws the skin's own pixels.",
-    { name = "string?", pixels = "boolean?" }, function(a) return { skin = a.name, pixels = a.pixels } end)
+  kind.methods.skins = {
+    description = "Lists the installed skins by the names that skin takes, and marks the active one.",
+    run = function() return ask("skins", {}) end,
+  }
+  kind.methods.skin = {
+    description = "Shows a Winamp 2 skin by its name in the skins folder or its path, or no skin for an empty name. "
+      .. "pixels draws the skin's own pixels. A theme, if set, keeps its colors over the skin's. Returns what is active.",
+    args = { name = "string?", pixels = "boolean?" },
+    run = function(self, given)
+      local active = ask("skin", given or {})
+      revive()
+      -- ! The file found is sent, so both processes mean the same skin.
+      send(self, { skin = given and given.name and active.file, pixels = given and given.pixels })
+      return active
+    end,
+  }
+  kind.methods.theme = {
+    description = "Sets the colors of every Winamp block, over a skin's colors, and saves them. "
+      .. "accent is a #rrggbb color to derive the whole theme from. palette sets colors by name: "
+      .. "background, panel, screen, selection, text, dim, accent, highlight; the others are derived. "
+      .. "No arguments goes back to the skin's colors, or the default ones. Returns the colors shown.",
+    args = { accent = "string?", palette = "object?" },
+    run = function(self, given)
+      local answer = ask("theme", given or {})
+      revive()
+      send(self, { theme = answer.save })
+      answer.save = nil
+      return answer
+    end,
+  }
   for name, about in pairs({
     play = "Plays, and does nothing if it is already playing.",
     pause = "Pauses, and does nothing if it is not playing.",

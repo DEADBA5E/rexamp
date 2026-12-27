@@ -174,7 +174,8 @@ func step(at float64, steps int) int { return int(min(max(at, 0), 1)*float64(ste
 
 // compose draws the main window as the skin draws it, with the player's state on it.
 func (m *Main) compose(s *skin.Skin) *image.RGBA {
-	d, c := m.deck, m.colors()
+	// ! The skin's own pixels take the skin's colors, whatever the theme.
+	d, c := m.deck, m.looks.colors
 	canvas := image.NewRGBA(image.Rectangle{Max: skin.MainSize})
 	fillRect(canvas, canvas.Rect, c.main.bg)
 	blit(canvas, s, skin.MainBackground, image.Point{})

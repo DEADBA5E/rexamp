@@ -59,6 +59,14 @@ type settings struct {
 	Pixels bool `json:"pixels,omitempty"`
 	// Skins is the folder of skins, if not the default one.
 	Skins string `json:"skins,omitempty"`
+	// Theme is the colors chosen over the skin's, or nil.
+	Theme *Theme `json:"theme,omitempty"`
+}
+
+// Theme is a color to derive every other from, or colors by name, or both.
+type Theme struct {
+	Accent  string            `json:"accent,omitempty"`
+	Palette map[string]string `json:"palette,omitempty"`
 }
 
 // Deck is used by one goroutine. Slow work runs beside it and comes back through Later.
@@ -108,6 +116,22 @@ func New(ctx context.Context, engine Engine, file string) *Deck {
 	d.SetBalance(d.Balance)
 	d.changed = false
 	return d
+}
+
+// Peek reads the settings saved in file, for a look at them without a player. The deck can't play or save.
+func Peek(file string) (*Deck, error) {
+	d := &Deck{settings: settings{Current: -1}}
+	data, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return d, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &d.settings)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reading the settings: %w", err)
+	}
+	return d, nil
 }
 
 // Save writes the deck if it changed since the last time.
@@ -495,6 +519,9 @@ func (d *Deck) ToggleRepeat() { d.Repeat, d.changed = !d.Repeat, true }
 
 // SetSkin chooses a skin by its file, or the built-in look for "".
 func (d *Deck) SetSkin(file string, pixels bool) { d.Skin, d.Pixels, d.changed = file, pixels, true }
+
+// SetTheme chooses colors over the skin's, or nil for none.
+func (d *Deck) SetTheme(t *Theme) { d.Theme, d.changed = t, true }
 
 func (d *Deck) ToggleEQ() {
 	d.EQ.On = !d.EQ.On

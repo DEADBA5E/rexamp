@@ -22,6 +22,9 @@ type Looks struct {
 	file  string
 	note  string
 	until time.Time
+	// ! theme is the deck's theme that custom was painted from.
+	theme  *deck.Theme
+	custom *palette
 }
 
 func NewLooks() *Looks { return &Looks{colors: builtin} }
@@ -37,8 +40,18 @@ func (l *Looks) Use(s *skin.Skin) {
 // Skin is the skin shown, or nil.
 func (l *Looks) Skin() *skin.Skin { return l.skin }
 
-// sync loads the skin the deck names, which its saved settings may have changed.
+// sync takes up the skin and theme the deck names, which its saved settings may have changed.
 func (l *Looks) sync(d *deck.Deck) {
+	if d.Theme != l.theme {
+		l.theme, l.custom = d.Theme, nil
+		if d.Theme != nil {
+			if roles, err := resolve(d.Theme); err != nil {
+				d.Message = err.Error()
+			} else {
+				l.custom = painted(roles)
+			}
+		}
+	}
 	if d.Skin == l.file {
 		return
 	}
@@ -81,7 +94,65 @@ func (l *Looks) list(d *deck.Deck) []string {
 	return out
 }
 
-// Choose shows a skin by its name in the skins folder or its path, or the built-in look for "".
+// Find is the file of a skin, by its name in the skins folder or its path.
+func (l *Looks) Find(d *deck.Deck, name string) (string, error) {
+	if file := expand(name); exists(file) {
+		return filepath.Abs(file)
+	}
+	found := ""
+	for _, f := range l.list(d) {
+		if base := filepath.Base(f); strings.EqualFold(base, name) || strings.EqualFold(stem(base), name) {
+			found = f
+		}
+	}
+	if found == "" {
+		return "", errors.New("no skin called " + name + " in " + shorten(l.folder(d)))
+	}
+	return found, nil
+}
+
+func exists(file string) bool {
+	_, err := os.Stat(file)
+	return err == nil
+}
+
+func stem(file string) string { return strings.TrimSuffix(filepath.Base(file), filepath.Ext(file)) }
+
+// Name is what Installed calls the deck's skin, or its file's name if it is from elsewhere.
+func (l *Looks) Name(d *deck.Deck) string {
+	for i, f := range l.list(d) {
+		if f == d.Skin {
+			return l.Installed(d)[i].Name
+		}
+	}
+	return stem(d.Skin)
+}
+
+// Installed is a skin in the skins folder.
+type Installed struct {
+	Name   string `json:"name"`
+	Active bool   `json:"active"`
+}
+
+// Installed lists the skins by the names that Find takes.
+func (l *Looks) Installed(d *deck.Deck) []Installed {
+	files := l.list(d)
+	stems := map[string]int{}
+	for _, f := range files {
+		stems[strings.ToLower(stem(f))]++
+	}
+	out := []Installed{}
+	for _, f := range files {
+		name := stem(f)
+		if stems[strings.ToLower(name)] > 1 {
+			name = filepath.Base(f)
+		}
+		out = append(out, Installed{Name: name, Active: f == d.Skin})
+	}
+	return out
+}
+
+// Choose shows a skin by its name in the skins folder or its path, or no skin for "".
 func (l *Looks) Choose(d *deck.Deck, name string, now time.Time) error {
 	if name == "" {
 		d.SetSkin("", d.Pixels)
@@ -89,18 +160,9 @@ func (l *Looks) Choose(d *deck.Deck, name string, now time.Time) error {
 		l.tell("NO SKIN", now)
 		return nil
 	}
-	file := expand(name)
-	if _, err := os.Stat(file); err != nil {
-		file = ""
-		for _, f := range l.list(d) {
-			base := filepath.Base(f)
-			if strings.EqualFold(base, name) || strings.EqualFold(strings.TrimSuffix(base, filepath.Ext(base)), name) {
-				file = f
-			}
-		}
-		if file == "" {
-			return errors.New("no skin called " + name + " in " + shorten(l.folder(d)))
-		}
+	file, err := l.Find(d, name)
+	if err != nil {
+		return err
 	}
 	s, err := skin.Load(file)
 	if err != nil {

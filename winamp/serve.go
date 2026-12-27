@@ -43,6 +43,8 @@ type message struct {
 	Volume *int     `json:"volume"`
 	Skin   *string  `json:"skin"`
 	Pixels *bool    `json:"pixels"`
+	// Theme is the arguments of the theme method, as JSON.
+	Theme *string `json:"theme"`
 }
 
 type status struct {
@@ -135,6 +137,17 @@ func (h *host) command(m message) error {
 	}
 	if m.Pixels != nil {
 		d.SetSkin(d.Skin, *m.Pixels)
+	}
+	if m.Theme != nil {
+		theme, err := ui.ParseTheme([]byte(*m.Theme))
+		if err != nil {
+			return err
+		}
+		d.SetTheme(theme)
+	}
+	// ! The ask command reads the settings file, so a change of looks is saved at once.
+	if m.Skin != nil || m.Pixels != nil || m.Theme != nil {
+		h.save()
 	}
 	switch m.Do {
 	case "play":
@@ -258,19 +271,28 @@ func engine() deck.Engine {
 	}
 }
 
+// folders is the settings file and the default folder of skins.
+func folders() (settings, skins string, err error) {
+	config, err := os.UserConfigDir()
+	if err != nil {
+		return "", "", fmt.Errorf("finding settings folder: %w", err)
+	}
+	return filepath.Join(config, "rexwinamp", "winamp.json"), filepath.Join(config, "rexwinamp", "skins"), nil
+}
+
 func serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	config, err := os.UserConfigDir()
+	settings, skins, err := folders()
 	if err != nil {
-		return fmt.Errorf("finding settings folder: %w", err)
+		return err
 	}
 	encoder := json.NewEncoder(out)
 	encoder.SetEscapeHTML(false)
 	looks := ui.NewLooks()
-	looks.Folder = filepath.Join(config, "rexwinamp", "skins")
+	looks.Folder = skins
 	h := &host{
-		deck:   deck.New(ctx, engine(), filepath.Join(config, "rexwinamp", "winamp.json")),
+		deck:   deck.New(ctx, engine(), settings),
 		looks:  looks,
 		blocks: map[string]*block{},
 		send: func(u update) error {
