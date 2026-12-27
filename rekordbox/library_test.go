@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -287,5 +290,41 @@ func TestOwnChange(t *testing.T) {
 	}
 	if info, _ = os.Stat(path); h.own(path, info) {
 		t.Error("a later change from outside is this process's own")
+	}
+}
+
+func TestStarNeedsMigration(t *testing.T) {
+	path := testLibrary(t)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ! The shape of a CDB 2.0 library, which CDB opens to read but not to write.
+	_, err = db.ExecContext(t.Context(), `DROP TABLE schema_versions;
+DROP INDEX waveforms_kind;
+ALTER TABLE waveforms DROP COLUMN data_packed;
+ALTER TABLE tracks DROP COLUMN track_count;
+ALTER TABLE tracks DROP COLUMN disc_count;
+ALTER TABLE catalog_tracks DROP COLUMN track_count;
+ALTER TABLE catalog_tracks DROP COLUMN disc_count;`)
+	if err := errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	player := &block{id: "player", session: newSession("", nil, ""), commands: make(chan command, 4)}
+	player.session.playing.Store(filepath.Join(filepath.Dir(path), "a.flac"))
+	b := testBrowser(t, &host{audio: newInProcess(1), active: player}, &block{id: "list"}, path)
+	_, err = b.handle(t.Context(), ui.Event{Kind: ui.Rune, Rune: 's'})
+	if want := "library is CDB 2.0: run cdb migrate to star"; err == nil || err.Error() != want {
+		t.Errorf("star: %v, want %q", err, want)
+	}
+	if len(player.commands) > 0 {
+		t.Error("a refused star moved the player on")
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+		t.Errorf("the refused star changed the library (err %v)", err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 
+	format "github.com/DEADBA5E/CDB"
 	cdb "github.com/DEADBA5E/CDB/v2"
 )
 
@@ -53,7 +54,7 @@ type recorder struct {
 
 // ! record runs an action in one transaction and saves it in the library's activities, unless it changes nothing.
 func record(ctx context.Context, dbPath, action string, tracks []reference, run func(r *recorder) error) error {
-	return write(ctx, dbPath, func(tx *sql.Tx) error {
+	return write(ctx, dbPath, verbs[action], func(tx *sql.Tx) error {
 		r := &recorder{Queries: cdb.New(tx)}
 		if err := run(r); err != nil || len(r.changes) == 0 {
 			return err
@@ -86,10 +87,47 @@ func record(ctx context.Context, dbPath, action string, tracks []reference, run 
 	})
 }
 
-func write(ctx context.Context, dbPath string, run func(tx *sql.Tx) error) error {
+// ! verbs name each action as NeedsMigration says it.
+var verbs = map[string]string{
+	actionStar: "star", actionUnstar: "unstar",
+	actionBest: "add to Best", actionUnbest: "remove from Best",
+	actionArchive: "archive", actionRestore: "restore",
+	actionEdit: "edit playlists",
+}
+
+// ! NeedsMigration is the error of a change to a library of an older CDB 2.x minor version, which CDB
+// ! opens only to read until cdb migrate upgrades it. The player never migrates a library itself.
+// ! The words that name the problem come first, since a narrow block shows only the start of the line.
+type NeedsMigration struct {
+	Version string // ! the library's version, such as 2.0
+	Verb    string // ! what the change would have done, such as star
+}
+
+func (e *NeedsMigration) Error() string {
+	return "library is CDB " + e.Version + ": run cdb migrate to " + e.Verb
+}
+
+func (e *NeedsMigration) Unwrap() error { return cdb.ErrNeedsMigration }
+
+// ! openWrite opens the library at dbPath to change it, and returns a NeedsMigration naming verb when
+// ! its version is too old for that.
+func openWrite(ctx context.Context, dbPath, verb string) (*sql.DB, error) {
 	db, err := cdb.OpenQuickWrite(ctx, dbPath)
+	if errors.Is(err, cdb.ErrNeedsMigration) {
+		if v, verr := format.FileVersion(ctx, dbPath); verr == nil {
+			return nil, &NeedsMigration{Version: v.String(), Verb: verb}
+		}
+	}
 	if err != nil {
-		return fmt.Errorf("opening library: %w", err)
+		return nil, fmt.Errorf("opening library: %w", err)
+	}
+	return db, nil
+}
+
+func write(ctx context.Context, dbPath, verb string, run func(tx *sql.Tx) error) error {
+	db, err := openWrite(ctx, dbPath, verb)
+	if err != nil {
+		return err
 	}
 	defer db.Close()
 	tx, err := db.BeginTx(ctx, nil)
@@ -228,7 +266,7 @@ func (u Undone) String() string {
 
 // ! Undo takes back the last thing rexamp did to the library, in whichever block, and also from before a restart.
 func Undo(ctx context.Context, dbPath string) (undone Undone, err error) {
-	err = write(ctx, dbPath, func(tx *sql.Tx) error {
+	err = write(ctx, dbPath, "undo", func(tx *sql.Tx) error {
 		q := cdb.New(tx)
 		activity, options, err := lastActivity(ctx, q)
 		if err != nil || activity.Uuid == "" {

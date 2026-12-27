@@ -49,9 +49,9 @@ func NewPlaylist(ctx context.Context, dbPath, name string) (id string, err error
 	if strings.EqualFold(name, ArchiveName) {
 		return "", fmt.Errorf("%s is where archived tracks go: pick another name", ArchiveName)
 	}
-	db, err := cdb.OpenQuickWrite(ctx, dbPath)
+	db, err := openWrite(ctx, dbPath, "add playlists")
 	if err != nil {
-		return "", fmt.Errorf("opening library: %w", err)
+		return "", err
 	}
 	defer db.Close()
 	tx, err := db.BeginTx(ctx, nil)
