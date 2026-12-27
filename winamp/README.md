@@ -39,14 +39,31 @@ To see a skin without the player, print it:
 
 For some music to try it with, [The WIRED CD](https://archive.org/details/The_WIRED_CD_Rip_Sample_Mash_Share-2769) has 16 tracks under Creative Commons licences.
 
+## Colors
+
+The `theme` method colors every block, over a skin's colors (its pixels still show). Give it one color to derive the rest from, or colors by name (`background`, `panel`, `screen`, `selection`, `text`, `dim`, `accent`, `highlight`), or nothing to go back:
+
+```sh
+rex block call -b BLOCK theme '{"accent":"#008080"}'
+rex block call -b BLOCK theme '{}'
+```
+
+## Agent skill
+
+[skill/SKILL.md](skill/SKILL.md) teaches Claude Code to drive the player: playback, playlists, skins and colors. To install it, run this in this folder:
+
+```sh
+ln -s "$PWD/skill" ~/.claude/skills/winamp-player
+```
+
 ## How it works
 
 1. **Blocks.** `rex/winamp.lua` gives Rex three blocks: `noah.winamp.main`, `noah.winamp.equalizer` and `noah.winamp.playlist`. They all show the same player, so open any of them, in any layout.
 2. **Helper.** The blocks talk to one background program, `winamp serve`, which holds the playlist, draws the blocks and plays the sound. The music stops when the last block closes.
 3. **Audio.** `ffmpeg` decodes each track, so any format it knows will play. The equalizer is ten peaking filters, and changes are heard within about 0.15 seconds.
-4. **Settings.** The playlist, volume, equalizer and skin are saved in `rexwinamp/winamp.json` in your user settings folder. Your music files are never changed.
+4. **Settings.** The playlist, volume, equalizer, skin and theme are saved in `rexwinamp/winamp.json` in your user settings folder. Your music files are never changed.
 
-Every block has the methods `open`, `add`, `play`, `pause`, `stop`, `next`, `previous`, `seek`, `volume`, `skin`, `key` and `status`. `skin` takes a `name` in the skins folder or a path, or `""` for none, and `pixels` true or false:
+Every block has the methods `open`, `add`, `play`, `pause`, `stop`, `next`, `previous`, `seek`, `volume`, `skins`, `skin`, `theme`, `key` and `status`. `skins` lists the installed skins. `skin` takes a `name` in the skins folder or a path, or `""` for none, and `pixels` true or false:
 
 ```sh
 rex block call -b BLOCK open '{"path":"/music/album","paused":true}'
