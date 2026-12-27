@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -252,5 +253,44 @@ func TestPlaylistFiles(t *testing.T) {
 	press(p, "enter")
 	if names(d) != "Song" || d.Message == "" {
 		t.Error("a missing file replaced the playlist")
+	}
+}
+
+func TestPlaylistScrollbarDrags(t *testing.T) {
+	var names []string
+	for i := range 100 {
+		names = append(names, fmt.Sprint("t", i))
+	}
+	p := view(t, "playlist", testDeck(t, names...), 60, 12).(*Playlist)
+	p.Frame()
+	track, at, size, ok := p.thumb()
+	if !ok || at != 0 {
+		t.Fatalf("thumb at %d, ok %v", at, ok)
+	}
+	x := track.x
+	p.Handle(Event{Mouse: "press", X: x, Y: track.y})
+	p.Handle(Event{Mouse: "move", X: x, Y: track.y + track.h})
+	p.Frame()
+	if want := 100 - p.rows(); p.offset != want {
+		t.Errorf("dragged to the bottom, the list is at %d, want %d", p.offset, want)
+	}
+	p.Handle(Event{Mouse: "move", X: 0, Y: track.y})
+	p.Handle(Event{Mouse: "release", X: 0, Y: track.y})
+	p.Frame()
+	if p.offset != 0 {
+		t.Errorf("dragged back up, the list is at %d", p.offset)
+	}
+	if p.cursor != 0 || p.deck.Current >= 0 && p.deck.Current != 0 {
+		t.Error("dragging the thumb moved the cursor or played a track")
+	}
+	p.Handle(Event{Mouse: "press", X: x, Y: track.y + track.h - 1})
+	p.Handle(Event{Mouse: "release", X: x, Y: track.y + track.h - 1})
+	p.Frame()
+	if _, at2, _, _ := p.thumb(); at2+size != track.h {
+		t.Errorf("a click at the track's end left the thumb at %d of %d", at2, track.h)
+	}
+	p.Handle(Event{Mouse: "move", X: x, Y: track.y})
+	if p.offset == 0 {
+		t.Error("the thumb followed the mouse after release")
 	}
 }

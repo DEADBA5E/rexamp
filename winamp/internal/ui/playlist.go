@@ -26,6 +26,8 @@ type Playlist struct {
 	pressed time.Time
 	drag    bool
 	moved   bool
+	// ! grab is where in the scrollbar's thumb it was taken hold of while it is dragged, or -1.
+	grab int
 }
 
 var footer = []struct{ label, key string }{
@@ -105,17 +107,41 @@ func (p *Playlist) Frame() Frame {
 	return rows
 }
 
+// thumb is the scrollbar's track and the place and size of its thumb in it. ok is false when every
+// track fits and there is nothing to scroll.
+func (p *Playlist) thumb() (track rect, at, size int, ok bool) {
+	track = rect{p.width - 1, 1, 1, p.rows()}
+	n := len(p.deck.Tracks)
+	if n <= track.h {
+		return track, 0, 0, false
+	}
+	size = max(1, track.h*track.h/n)
+	at = p.offset * (track.h - size) / (n - track.h)
+	return track, at, size, true
+}
+
 func (p *Playlist) scrollbar(rows Frame) {
 	c := p.colors()
-	r := rect{p.width - 1, 1, 1, p.rows()}
-	rows.fill(r, c.pl.bg)
-	n := len(p.deck.Tracks)
-	if n <= r.h {
+	track, at, size, ok := p.thumb()
+	rows.fill(track, c.pl.bg)
+	if ok {
+		rows.fill(rect{track.x, track.y + at, 1, size}, c.pl.thumb)
+	}
+}
+
+// scrollTo moves the list so the thumb's top is at a row of the track, rounding to the nearest offset.
+func (p *Playlist) scrollTo(top int) {
+	track, _, size, ok := p.thumb()
+	if !ok {
 		return
 	}
-	size := max(1, r.h*r.h/n)
-	at := p.offset * (r.h - size) / (n - r.h)
-	rows.fill(rect{r.x, r.y + at, 1, size}, c.pl.thumb)
+	n, room := len(p.deck.Tracks), track.h-size
+	top = min(max(top, 0), room)
+	if room == 0 {
+		p.offset = 0
+		return
+	}
+	p.offset = (top*(n-track.h) + room/2) / room
 }
 
 func (p *Playlist) footer(rows Frame) {
@@ -432,7 +458,16 @@ func (p *Playlist) mouse(e Event) {
 	case "wheeldown":
 		p.offset += 3
 	case "press":
-		p.drag = false
+		p.drag, p.grab = false, -1
+		// ! A press on the thumb takes hold of it; one elsewhere on the track jumps the thumb there, held by its middle.
+		if track, at, size, ok := p.thumb(); ok && track.has(e.X, e.Y) {
+			p.grab = e.Y - track.y - at
+			if p.grab < 0 || p.grab >= size {
+				p.grab = size / 2
+				p.scrollTo(e.Y - track.y - p.grab)
+			}
+			return
+		}
 		if e.Y == p.height-1 {
 			for i, b := range p.buttons() {
 				if b.has(e.X, e.Y) && p.prompt == "" {
@@ -454,11 +489,15 @@ func (p *Playlist) mouse(e Event) {
 			p.pressed = time.Time{}
 		}
 	case "move":
+		if p.grab >= 0 {
+			p.scrollTo(e.Y - 1 - p.grab)
+			return
+		}
 		if p.drag && row != p.cursor && row >= 0 && row < len(d.Tracks) {
 			p.moved = true
 			p.carry(row - p.cursor)
 		}
 	case "release":
-		p.drag = false
+		p.drag, p.grab = false, -1
 	}
 }

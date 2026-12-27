@@ -91,7 +91,7 @@ func New(kind string, d *deck.Deck, looks *Looks, now func() time.Time) (View, e
 	case "equalizer":
 		return &Equalizer{base: b}, nil
 	case "playlist":
-		return &Playlist{base: b, cursor: max(0, d.Current), mark: -1, playing: -1}, nil
+		return &Playlist{base: b, cursor: max(0, d.Current), mark: -1, playing: -1, grab: -1}, nil
 	}
 	return nil, fmt.Errorf("unknown block: %s", kind)
 }
