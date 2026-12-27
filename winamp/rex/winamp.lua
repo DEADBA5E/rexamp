@@ -188,6 +188,8 @@ local function winamp(view, title, description)
     function(a) return { volume = math.floor(a.percent) } end)
   method("key", "Presses a key in this block, such as x, space or ctrl+s.", { key = "string" },
     function(a) return { key = a.key } end)
+  method("skin", "Shows a Winamp 2 skin by its name in the skins folder or its path, or no skin for an empty name. pixels draws the skin's own pixels.",
+    { name = "string?", pixels = "boolean?" }, function(a) return { skin = a.name, pixels = a.pixels } end)
   for name, about in pairs({
     play = "Plays, and does nothing if it is already playing.",
     pause = "Pauses, and does nothing if it is not playing.",

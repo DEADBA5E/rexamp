@@ -53,6 +53,12 @@ type settings struct {
 	Repeat  bool            `json:"repeat"`
 	EQ      audio.Equalizer `json:"eq"`
 	Preset  string          `json:"preset"`
+	// Skin is the file of the skin shown, or empty for the built-in look.
+	Skin string `json:"skin,omitempty"`
+	// Pixels is whether the skin shows its own pixels, or only its colors.
+	Pixels bool `json:"pixels,omitempty"`
+	// Skins is the folder of skins, if not the default one.
+	Skins string `json:"skins,omitempty"`
 }
 
 // Deck is used by one goroutine. Slow work runs beside it and comes back through Later.
@@ -486,6 +492,9 @@ func (d *Deck) ToggleShuffle() {
 }
 
 func (d *Deck) ToggleRepeat() { d.Repeat, d.changed = !d.Repeat, true }
+
+// SetSkin chooses a skin by its file, or the built-in look for "".
+func (d *Deck) SetSkin(file string, pixels bool) { d.Skin, d.Pixels, d.changed = file, pixels, true }
 
 func (d *Deck) ToggleEQ() {
 	d.EQ.On = !d.EQ.On

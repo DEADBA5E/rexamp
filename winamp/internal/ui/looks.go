@@ -1,11 +1,27 @@
 package ui
 
-import "rexwinamp/internal/skin"
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"rexwinamp/internal/deck"
+	"rexwinamp/internal/skin"
+)
 
 // Looks is the skin that every block shows, or none for the built-in look.
 type Looks struct {
+	// Folder is where skins are, unless the settings name another.
+	Folder string
 	skin   *skin.Skin
 	colors *palette
+	// ! file is the skin the deck asked for, loaded or not, so a broken one is tried once.
+	file  string
+	note  string
+	until time.Time
 }
 
 func NewLooks() *Looks { return &Looks{colors: builtin} }
@@ -20,3 +36,107 @@ func (l *Looks) Use(s *skin.Skin) {
 
 // Skin is the skin shown, or nil.
 func (l *Looks) Skin() *skin.Skin { return l.skin }
+
+// sync loads the skin the deck names, which its saved settings may have changed.
+func (l *Looks) sync(d *deck.Deck) {
+	if d.Skin == l.file {
+		return
+	}
+	l.file = d.Skin
+	if d.Skin == "" {
+		l.Use(nil)
+		return
+	}
+	s, err := skin.Load(d.Skin)
+	if err != nil {
+		d.Message = err.Error()
+		l.Use(nil)
+		return
+	}
+	l.Use(s)
+}
+
+func (l *Looks) folder(d *deck.Deck) string {
+	if d.Skins != "" {
+		return expand(d.Skins)
+	}
+	return l.Folder
+}
+
+// list is the skins in the folder: .wsz and .zip files, and folders of skin files.
+func (l *Looks) list(d *deck.Deck) []string {
+	dir := l.folder(d)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		ext := strings.ToLower(filepath.Ext(e.Name()))
+		if e.IsDir() || ext == ".wsz" || ext == ".zip" {
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
+	slices.SortFunc(out, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+	return out
+}
+
+// Choose shows a skin by its name in the skins folder or its path, or the built-in look for "".
+func (l *Looks) Choose(d *deck.Deck, name string, now time.Time) error {
+	if name == "" {
+		d.SetSkin("", d.Pixels)
+		l.sync(d)
+		l.tell("NO SKIN", now)
+		return nil
+	}
+	file := expand(name)
+	if _, err := os.Stat(file); err != nil {
+		file = ""
+		for _, f := range l.list(d) {
+			base := filepath.Base(f)
+			if strings.EqualFold(base, name) || strings.EqualFold(strings.TrimSuffix(base, filepath.Ext(base)), name) {
+				file = f
+			}
+		}
+		if file == "" {
+			return errors.New("no skin called " + name + " in " + shorten(l.folder(d)))
+		}
+	}
+	s, err := skin.Load(file)
+	if err != nil {
+		return err
+	}
+	d.SetSkin(file, d.Pixels)
+	l.file = file
+	l.Use(s)
+	l.tell("SKIN: "+s.Name, now)
+	return nil
+}
+
+// next shows the skin after the current one in the folder.
+func (l *Looks) next(d *deck.Deck, now time.Time) {
+	skins := l.list(d)
+	if len(skins) == 0 {
+		d.Message = "No skins in " + shorten(l.folder(d)) + ". Put .wsz files there."
+		return
+	}
+	at := slices.Index(skins, d.Skin)
+	for range skins {
+		at = (at + 1) % len(skins)
+		if err := l.Choose(d, skins[at], now); err == nil {
+			return
+		} else {
+			d.Message = err.Error()
+		}
+	}
+}
+
+func (l *Looks) tell(text string, now time.Time) { l.note, l.until = text, now.Add(3*time.Second) }
+
+// told is the note shown for a moment after a change of skin, or "".
+func (l *Looks) told(now time.Time) string {
+	if now.Before(l.until) {
+		return l.note
+	}
+	return ""
+}

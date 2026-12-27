@@ -3,9 +3,11 @@ package ui
 import (
 	"fmt"
 	"math"
+	"strings"
 	"unicode/utf8"
 
 	"rexwinamp/internal/deck"
+	"rexwinamp/internal/skin"
 )
 
 const (
@@ -24,6 +26,8 @@ type Main struct {
 	drag     string
 	// ! seeking is where a drag on the seek bar will go once it ends.
 	seeking float64
+	// ! held is the key of the transport button held down in a skin's pixels.
+	held string
 }
 
 type mainLayout struct {
@@ -104,6 +108,10 @@ func (m *Main) position() float64 {
 
 func (m *Main) Frame() Frame {
 	c := m.colors()
+	if s := m.pixels(); s != nil && m.width > 0 && m.height > 0 {
+		f, _ := halfBlocks(m.compose(s), m.width, m.height, c.main.bg)
+		return f
+	}
 	rows := blank(m.width, m.height, c.main.bg)
 	if m.width < 40 || m.height < 8 {
 		rows.put(0, 0, fit("Winamp needs 40 x 8", m.width), c.main.text)
@@ -173,6 +181,8 @@ func (m *Main) marquee(width int) string {
 		text = fmt.Sprintf("%d. %s (%s)", d.Current+1, clean(t.Name()), clock(d.Length()))
 	}
 	switch {
+	case m.looks.told(m.now()) != "":
+		text = m.looks.told(m.now())
 	case d.Message != "":
 		text = clean(d.Message)
 	case m.drag == "seek":
@@ -326,6 +336,10 @@ func (m *Main) Handle(e Event) {
 }
 
 func (m *Main) mouse(e Event) {
+	if m.pixels() != nil && (e.Mouse == "press" || e.Mouse == "move" || e.Mouse == "release") {
+		m.pixelMouse(e)
+		return
+	}
 	d, l := m.deck, m.layout()
 	switch e.Mouse {
 	case "wheelup":
@@ -366,19 +380,72 @@ func (m *Main) mouse(e Event) {
 	}
 }
 
+// pixelMouse handles a click on the skin's own pixels, by the part of the skin under it.
+func (m *Main) pixelMouse(e Event) {
+	d := m.deck
+	x, y := place(skin.MainSize, m.width, m.height).native(e.X, e.Y)
+	switch e.Mouse {
+	case "press":
+		m.drag, m.held = "", ""
+		switch p := part(x, y); p {
+		case "volume", "balance":
+			m.drag = p
+		case "seek":
+			if d.State() != deck.Stopped {
+				m.drag = p
+			}
+		case "time":
+			m.remains = !m.remains
+		case "vis":
+			m.display = (m.display + 1) % displays
+		case "shuffle":
+			d.ToggleShuffle()
+		case "repeat":
+			d.ToggleRepeat()
+		case "eq":
+			d.ToggleEQ()
+		default:
+			if key, ok := strings.CutPrefix(p, "button:"); ok {
+				m.held = key
+				m.common(key)
+			}
+		}
+		m.slide(along(m.drag, x))
+	case "move":
+		m.slide(along(m.drag, x))
+	case "release":
+		if m.drag == "seek" {
+			d.Seek(m.seeking)
+		}
+		m.drag, m.held = "", ""
+	}
+}
+
 func (m *Main) dragTo(l mainLayout, x int) {
+	switch m.drag {
+	case "volume":
+		m.slide(l.volume.along(x))
+	case "balance":
+		m.slide(l.balance.along(x))
+	case "seek":
+		m.slide(l.seek.along(x))
+	}
+}
+
+// slide moves the slider being dragged to a place from 0 to 1.
+func (m *Main) slide(at float64) {
 	d := m.deck
 	switch m.drag {
 	case "volume":
-		d.SetVolume(int(l.volume.along(x)*100 + 0.5))
+		d.SetVolume(int(at*100 + 0.5))
 	case "balance":
-		balance := int(l.balance.along(x)*200+0.5) - 100
+		balance := int(at*200+0.5) - 100
 		// ! The middle is hard to hit, so it pulls a little.
 		if balance > -12 && balance < 12 {
 			balance = 0
 		}
 		d.SetBalance(balance)
 	case "seek":
-		m.seeking = l.seek.along(x) * d.Length()
+		m.seeking = at * d.Length()
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"rexwinamp/internal/deck"
+	"rexwinamp/internal/skin"
 )
 
 // Event is a key by its Rex name, or a mouse action at a cell counted from 0.
@@ -28,7 +29,10 @@ type base struct {
 	width, height int
 }
 
-func (b *base) colors() *palette { return b.looks.colors }
+func (b *base) colors() *palette {
+	b.looks.sync(b.deck)
+	return b.looks.colors
+}
 
 func (b *base) Resize(width, height int) { b.width, b.height = width, height }
 
@@ -60,6 +64,16 @@ func (b *base) common(key string) bool {
 		d.Seek(d.Position() - seekStep)
 	case "right":
 		d.Seek(d.Position() + seekStep)
+	case "k":
+		b.looks.next(d, b.now())
+	case "shift+k":
+		_ = b.looks.Choose(d, "", b.now())
+	case "i":
+		if d.Skin == "" {
+			d.Message = "Choose a skin with K first"
+			break
+		}
+		d.SetSkin(d.Skin, !d.Pixels)
 	default:
 		return false
 	}
@@ -81,10 +95,11 @@ func New(kind string, d *deck.Deck, looks *Looks, now func() time.Time) (View, e
 
 // Height is how many rows a block of a width needs to show all of itself.
 func Height(kind string, width int, pixels bool) int {
+	if kind == "main" && pixels {
+		return (width*skin.MainSize.Y/skin.MainSize.X + 1) / 2
+	}
 	switch kind {
-	case "main":
-		return 12
-	case "equalizer":
+	case "main", "equalizer":
 		return 12
 	}
 	return 10

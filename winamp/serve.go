@@ -41,6 +41,8 @@ type message struct {
 	Do     string   `json:"do"`
 	Seek   *float64 `json:"seek"`
 	Volume *int     `json:"volume"`
+	Skin   *string  `json:"skin"`
+	Pixels *bool    `json:"pixels"`
 }
 
 type status struct {
@@ -123,6 +125,14 @@ func (h *host) command(m message) error {
 	}
 	if m.Volume != nil {
 		d.SetVolume(*m.Volume)
+	}
+	if m.Skin != nil {
+		if err := h.looks.Choose(d, *m.Skin, time.Now()); err != nil {
+			return err
+		}
+	}
+	if m.Pixels != nil {
+		d.SetSkin(d.Skin, *m.Pixels)
 	}
 	switch m.Do {
 	case "play":
@@ -252,9 +262,11 @@ func serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	}
 	encoder := json.NewEncoder(out)
 	encoder.SetEscapeHTML(false)
+	looks := ui.NewLooks()
+	looks.Folder = filepath.Join(config, "rexwinamp", "skins")
 	h := &host{
 		deck:   deck.New(ctx, engine(), filepath.Join(config, "rexwinamp", "winamp.json")),
-		looks:  ui.NewLooks(),
+		looks:  looks,
 		blocks: map[string]*block{},
 		send: func(u update) error {
 			if err := encoder.Encode(u); err != nil {

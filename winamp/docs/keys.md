@@ -10,6 +10,9 @@ These are Winamp's own keys, on the bottom row of the keyboard.
 | Space | Play or pause |
 | s, r | Shuffle, repeat |
 | Left / Right | Back, forward 5 seconds (in the equalizer: choose a slider) |
+| k | Next skin in the skins folder |
+| Shift+K | No skin: the built-in look |
+| i | The skin's own pixels in the main window, or only its colors |
 
 Play starts the track again if it is already playing.
 
@@ -22,6 +25,8 @@ Play starts the track again if it is already playing.
 | d, click the spectrum | Spectrum, oscilloscope or nothing |
 | Drag the long slider | Seek, once you let go |
 | Drag VOL or BAL | Volume, balance |
+
+With the skin's pixels shown, its own buttons and sliders take the clicks, and its EQ button turns the equalizer on or off.
 
 ## Equalizer
 
