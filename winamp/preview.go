@@ -49,11 +49,11 @@ func sampleDeck(ctx context.Context) *deck.Deck {
 		Set:    func(float64, float64, audio.Equalizer) {},
 	}, "")
 	d.Add([]deck.Track{
-		{Path: "/m/1.mp3", Artist: "DJ Spooky", Title: "Fresh Fruit", Seconds: 201},
-		{Path: "/m/2.mp3", Artist: "Thievery Corporation", Title: "DC 3000", Seconds: 225, Bitrate: 192000, Rate: 44100, Channels: 2},
-		{Path: "/m/3.mp3", Artist: "Le Tigre", Title: "Fake French", Seconds: 179},
-		{Path: "/m/4.mp3", Artist: "Cornelius", Title: "Wataridori", Seconds: 312},
-		{Path: "/m/5.mp3", Artist: "Matmos", Title: "Action at a Distance", Seconds: 248},
+		{Path: "/m/1.mp3", Artist: "The Placeholders", Title: "First Light", Seconds: 201},
+		{Path: "/m/2.mp3", Artist: "The Placeholders", Title: "Sample Rate", Seconds: 225, Bitrate: 192000, Rate: 44100, Channels: 2},
+		{Path: "/m/3.mp3", Artist: "Test Pattern", Title: "Null Signal", Seconds: 179},
+		{Path: "/m/4.mp3", Artist: "Test Pattern", Title: "Long Tone", Seconds: 312},
+		{Path: "/m/5.mp3", Artist: "The Placeholders", Title: "Second Hand", Seconds: 248},
 	})
 	d.PlayTrack(1)
 	for d.Loading() {

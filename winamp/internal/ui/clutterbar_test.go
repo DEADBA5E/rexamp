@@ -54,7 +54,7 @@ func TestClutterbarLayout(t *testing.T) {
 
 func TestClutterbarClicks(t *testing.T) {
 	d := testDeck(t, "one")
-	d.Tracks[0].Artist, d.Tracks[0].Album = "Le Tigre", "Feminist Sweepstakes"
+	d.Tracks[0].Artist, d.Tracks[0].Album = "Test Pattern", "Calibration Tones"
 	d.Current = 0
 	m := view(t, "main", d, 80, 12).(*Main)
 
@@ -64,7 +64,7 @@ func TestClutterbarClicks(t *testing.T) {
 	}
 	clickLetter(t, m, 'I')
 	text := m.Frame().Text()
-	for _, want := range []string{"one", "Le Tigre", "Feminist Sweepstakes", "/m/one.mp3"} {
+	for _, want := range []string{"one", "Test Pattern", "Calibration Tones", "/m/one.mp3"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("I left out %q: %q", want, text)
 		}
