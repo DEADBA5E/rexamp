@@ -41,6 +41,12 @@ type message struct {
 	Do     string   `json:"do"`
 	Seek   *float64 `json:"seek"`
 	Volume *int     `json:"volume"`
+	Skin   *string  `json:"skin"`
+	Pixels *bool    `json:"pixels"`
+	// Theme is the arguments of the theme method, as JSON.
+	Theme *string `json:"theme"`
+	// ! Panes is which of the main block's other windows show in its tab.
+	Panes *ui.Panes `json:"panes"`
 }
 
 type status struct {
@@ -57,6 +63,10 @@ type update struct {
 	Height int                `json:"height,omitempty"`
 	Rows   map[string][][]any `json:"rows,omitempty"`
 	Status *status            `json:"status,omitempty"`
+	// ! Detach asks for the block's tab to move to a window of its own.
+	Detach bool `json:"detach,omitempty"`
+	// ! Pane asks for the equalizer or playlist pane of the block's tab to show or hide.
+	Pane string `json:"pane,omitempty"`
 }
 
 type block struct {
@@ -69,6 +79,7 @@ type block struct {
 // ! One goroutine runs the host and its deck, so nothing in them needs a lock.
 type host struct {
 	deck   *deck.Deck
+	looks  *ui.Looks
 	send   func(update) error
 	blocks map[string]*block
 }
@@ -83,7 +94,7 @@ func (h *host) receive(m message) {
 	}
 	b := h.blocks[m.Block]
 	if m.View != "" {
-		view, err := ui.New(m.View, h.deck, time.Now)
+		view, err := ui.New(m.View, h.deck, h.looks, time.Now)
 		if err != nil {
 			slog.Error("opening block", "err", err)
 			return
@@ -96,6 +107,9 @@ func (h *host) receive(m message) {
 	}
 	if len(m.Size) == 2 {
 		b.view.Resize(m.Size[0], m.Size[1])
+	}
+	if v, ok := b.view.(interface{ SetPanes(ui.Panes) }); ok && m.Panes != nil {
+		v.SetPanes(*m.Panes)
 	}
 	if m.Key != "" || m.Mouse != "" {
 		b.view.Handle(ui.Event{Key: m.Key, Mouse: m.Mouse, X: m.X, Y: m.Y})
@@ -122,6 +136,25 @@ func (h *host) command(m message) error {
 	}
 	if m.Volume != nil {
 		d.SetVolume(*m.Volume)
+	}
+	if m.Skin != nil {
+		if err := h.looks.Choose(d, *m.Skin, time.Now()); err != nil {
+			return err
+		}
+	}
+	if m.Pixels != nil {
+		d.SetSkin(d.Skin, *m.Pixels)
+	}
+	if m.Theme != nil {
+		theme, err := ui.ParseTheme([]byte(*m.Theme))
+		if err != nil {
+			return err
+		}
+		d.SetTheme(theme)
+	}
+	// ! The ask command reads the settings file, so a change of looks is saved at once.
+	if m.Skin != nil || m.Pixels != nil || m.Theme != nil {
+		h.save()
 	}
 	switch m.Do {
 	case "play":
@@ -173,11 +206,17 @@ func (h *host) paint(b *block) error {
 		}
 		out.Rows[strconv.Itoa(y+1)] = row
 	}
+	if v, ok := b.view.(interface{ Detach() bool }); ok {
+		out.Detach = v.Detach()
+	}
+	if v, ok := b.view.(interface{ Toggled() string }); ok {
+		out.Pane = v.Toggled()
+	}
 	if now := h.status(); now != b.status {
 		b.status = now
 		out.Status = &now
 	}
-	if out.Rows == nil && out.Status == nil && out.Height == 0 {
+	if out.Rows == nil && out.Status == nil && out.Height == 0 && !out.Detach && out.Pane == "" {
 		return nil
 	}
 	return h.send(out)
@@ -242,17 +281,29 @@ func engine() deck.Engine {
 	}
 }
 
+// folders is the settings file and the default folder of skins.
+func folders() (settings, skins string, err error) {
+	config, err := os.UserConfigDir()
+	if err != nil {
+		return "", "", fmt.Errorf("finding settings folder: %w", err)
+	}
+	return filepath.Join(config, "rexwinamp", "winamp.json"), filepath.Join(config, "rexwinamp", "skins"), nil
+}
+
 func serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	config, err := os.UserConfigDir()
+	settings, skins, err := folders()
 	if err != nil {
-		return fmt.Errorf("finding settings folder: %w", err)
+		return err
 	}
 	encoder := json.NewEncoder(out)
 	encoder.SetEscapeHTML(false)
+	looks := ui.NewLooks()
+	looks.Folder = skins
 	h := &host{
-		deck:   deck.New(ctx, engine(), filepath.Join(config, "rexwinamp", "winamp.json")),
+		deck:   deck.New(ctx, engine(), settings),
+		looks:  looks,
 		blocks: map[string]*block{},
 		send: func(u update) error {
 			if err := encoder.Encode(u); err != nil {

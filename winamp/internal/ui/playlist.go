@@ -26,6 +26,8 @@ type Playlist struct {
 	pressed time.Time
 	drag    bool
 	moved   bool
+	// ! grab is where in the scrollbar's thumb it was taken hold of while it is dragged, or -1.
+	grab int
 }
 
 var footer = []struct{ label, key string }{
@@ -53,9 +55,10 @@ func (p *Playlist) show(i int) {
 }
 
 func (p *Playlist) Frame() Frame {
-	rows := blank(p.width, p.height, black)
+	c := p.colors()
+	rows := blank(p.width, p.height, c.listBg)
 	if p.width < 24 || p.height < 4 {
-		rows.put(0, 0, fit("The playlist needs 24 x 4", p.width), silver)
+		rows.put(0, 0, fit("The playlist needs 24 x 4", p.width), c.list)
 		return rows
 	}
 	d := p.deck
@@ -68,7 +71,7 @@ func (p *Playlist) Frame() Frame {
 		}
 	}
 	p.offset = min(max(p.offset, 0), max(0, len(d.Tracks)-p.rows()))
-	rows.title("WINAMP PLAYLIST")
+	rows.title(c.pl, "WINAMP PLAYLIST")
 	from, to := p.selection()
 	digits := len(fmt.Sprint(len(d.Tracks)))
 	for y := range p.rows() {
@@ -77,12 +80,16 @@ func (p *Playlist) Frame() Frame {
 			break
 		}
 		t := d.Tracks[i]
-		if i >= from && i < to {
-			rows.fill(rect{0, y + 1, p.width - 1, 1}, chosen)
-		}
-		fg := lcd
+		fg := c.list
 		if i == d.Current {
-			fg = white
+			fg = c.current
+		}
+		if i >= from && i < to {
+			rows.fill(rect{0, y + 1, p.width - 1, 1}, c.selected)
+			fg = c.selList
+			if i == d.Current {
+				fg = c.selCur
+			}
 		}
 		length := ""
 		if t.Seconds > 0 {
@@ -93,39 +100,65 @@ func (p *Playlist) Frame() Frame {
 		rows.put(p.width-2-len(length), y+1, length, fg)
 	}
 	if len(d.Tracks) == 0 {
-		rows.put(2, 2, fit("Press L to load a file, folder or .m3u playlist", p.width-3), dim)
+		rows.put(2, 2, fit("Press L to load a file, folder or .m3u playlist", p.width-3), c.hint)
 	}
 	p.scrollbar(rows)
 	p.footer(rows)
 	return rows
 }
 
-func (p *Playlist) scrollbar(rows Frame) {
-	r := rect{p.width - 1, 1, 1, p.rows()}
-	rows.fill(r, metal)
+// thumb is the scrollbar's track and the place and size of its thumb in it. ok is false when every
+// track fits and there is nothing to scroll.
+func (p *Playlist) thumb() (track rect, at, size int, ok bool) {
+	track = rect{p.width - 1, 1, 1, p.rows()}
 	n := len(p.deck.Tracks)
-	if n <= r.h {
+	if n <= track.h {
+		return track, 0, 0, false
+	}
+	size = max(1, track.h*track.h/n)
+	at = p.offset * (track.h - size) / (n - track.h)
+	return track, at, size, true
+}
+
+func (p *Playlist) scrollbar(rows Frame) {
+	c := p.colors()
+	track, at, size, ok := p.thumb()
+	rows.fill(track, c.pl.bg)
+	if ok {
+		rows.fill(rect{track.x, track.y + at, 1, size}, c.pl.thumb)
+	}
+}
+
+// scrollTo moves the list so the thumb's top is at a row of the track, rounding to the nearest offset.
+func (p *Playlist) scrollTo(top int) {
+	track, _, size, ok := p.thumb()
+	if !ok {
 		return
 	}
-	size := max(1, r.h*r.h/n)
-	at := p.offset * (r.h - size) / (n - r.h)
-	rows.fill(rect{r.x, r.y + at, 1, size}, thumb)
+	n, room := len(p.deck.Tracks), track.h-size
+	top = min(max(top, 0), room)
+	if room == 0 {
+		p.offset = 0
+		return
+	}
+	p.offset = (top*(n-track.h) + room/2) / room
 }
 
 func (p *Playlist) footer(rows Frame) {
+	c := p.colors()
 	y := p.height - 1
-	rows.fill(rect{0, y, p.width, 1}, metal)
+	rows.fill(rect{0, y, p.width, 1}, c.pl.bg)
 	if p.prompt != "" {
 		label := map[string]string{"open": "Load: ", "add": "Add: ", "save": "Save as .m3u: ", "jump": "Jump to: "}[p.prompt]
-		x := rows.put(1, y, label, silver)
+		x := rows.put(1, y, label, c.pl.text)
 		text := []rune(p.text)
 		text = text[max(0, len(text)-(p.width-x-2)):]
-		x = rows.put(x, y, string(text), white)
-		rows.put(x, y, "█", lcd)
+		x = rows.put(x, y, string(text), c.pl.bright)
+		rows.put(x, y, "█", c.pl.bright)
 		return
 	}
 	if p.deck.Message != "" {
-		rows.put(1, y, fit(clean(p.deck.Message), p.width-2), orange)
+		rows.put(1, y, fit(clean(p.deck.Message), p.width-2), c.warn)
 		return
 	}
 	total, chosen, unknown := 0.0, 0.0, false
@@ -142,11 +175,11 @@ func (p *Playlist) footer(rows Frame) {
 		times += "+"
 	}
 	x := p.width - 2 - len(times)
-	rows.fill(rect{x - 1, y, len(times) + 2, 1}, black)
-	rows.put(x, y, times, lcd)
+	rows.fill(rect{x - 1, y, len(times) + 2, 1}, c.listBg)
+	rows.put(x, y, times, c.list)
 	for i, b := range p.buttons() {
 		if b.x+b.w < x-1 {
-			rows.button(b, footer[i].label, false)
+			rows.button(c.pl, b, footer[i].label, false)
 		}
 	}
 }
@@ -425,7 +458,16 @@ func (p *Playlist) mouse(e Event) {
 	case "wheeldown":
 		p.offset += 3
 	case "press":
-		p.drag = false
+		p.drag, p.grab = false, -1
+		// ! A press on the thumb takes hold of it; one elsewhere on the track jumps the thumb there, held by its middle.
+		if track, at, size, ok := p.thumb(); ok && track.has(e.X, e.Y) {
+			p.grab = e.Y - track.y - at
+			if p.grab < 0 || p.grab >= size {
+				p.grab = size / 2
+				p.scrollTo(e.Y - track.y - p.grab)
+			}
+			return
+		}
 		if e.Y == p.height-1 {
 			for i, b := range p.buttons() {
 				if b.has(e.X, e.Y) && p.prompt == "" {
@@ -447,11 +489,15 @@ func (p *Playlist) mouse(e Event) {
 			p.pressed = time.Time{}
 		}
 	case "move":
+		if p.grab >= 0 {
+			p.scrollTo(e.Y - 1 - p.grab)
+			return
+		}
 		if p.drag && row != p.cursor && row >= 0 && row < len(d.Tracks) {
 			p.moved = true
 			p.carry(row - p.cursor)
 		}
 	case "release":
-		p.drag = false
+		p.drag, p.grab = false, -1
 	}
 }

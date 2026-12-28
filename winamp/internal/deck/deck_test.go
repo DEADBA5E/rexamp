@@ -208,7 +208,7 @@ func TestSettingsComeBack(t *testing.T) {
 	}
 	back := newRig(t, file, 0)
 	if back.State() != Stopped || back.Current != 1 || len(back.Tracks) != 3 || back.Volume != 100 ||
-		back.Preset != "Classical" || back.EQ != r.EQ || back.Band(-1) != 4 {
+		back.Preset != "Flat" || back.EQ != r.EQ || back.Band(-1) != 4 || back.Custom == nil || back.Custom[3] != -5 {
 		t.Errorf("came back as %+v", back.settings)
 	}
 	if err := os.WriteFile(file, []byte("{"), 0o600); err != nil {
@@ -250,5 +250,62 @@ func TestFind(t *testing.T) {
 	}
 	if _, err := Find(filepath.Join(dir, ".hidden", "..", "none")); err == nil {
 		t.Error("a missing path was accepted")
+	}
+}
+
+// A curve set by hand is one more stop in the preset cycle, after the presets, so stepping
+// through the presets comes back to it.
+func TestPresetsKeepTheCustomCurve(t *testing.T) {
+	r := newRig(t, filepath.Join(t.TempDir(), "winamp.json"), 0)
+	r.SetBand(2, 7)
+	curve := r.EQ.Gains
+	r.StepPreset(1)
+	if r.Preset != Presets[0].Name {
+		t.Fatalf("after the custom curve came %q", r.Preset)
+	}
+	for range Presets {
+		r.StepPreset(1)
+	}
+	if r.Preset != "" || r.EQ.Gains != curve {
+		t.Errorf("a full cycle came back to %q %v, want the custom curve", r.Preset, r.EQ.Gains)
+	}
+	r.StepPreset(-1)
+	if r.Preset != Presets[len(Presets)-1].Name {
+		t.Errorf("before the custom curve is %q", r.Preset)
+	}
+	r.Flatten()
+	r.StepPreset(-1)
+	if r.Preset != "" || r.EQ.Gains != curve {
+		t.Error("flattening lost the custom curve")
+	}
+}
+
+// A seek while stopped loads the current track paused at that time, so play starts there
+// instead of at the beginning.
+func TestSeekWhileStoppedThenPlay(t *testing.T) {
+	r := newRig(t, "", 2)
+	r.Current = 1
+	r.Seek(40)
+	r.wait()
+	if r.State() != Paused || r.Current != 1 || r.sound.playing || r.sound.at != 40 {
+		t.Fatalf("state %d, track %d, playing %v at %v", r.State(), r.Current, r.sound.playing, r.sound.at)
+	}
+	r.Play()
+	if !r.sound.playing || r.sound.at != 40 {
+		t.Errorf("play started at %v, playing %v", r.sound.at, r.sound.playing)
+	}
+}
+
+// A theme leaves the skin's own pixels, which would hide its colors; a reset leaves them as they are.
+func TestThemeLeavesPixels(t *testing.T) {
+	r := newRig(t, "", 0)
+	r.SetSkin("/skins/a.wsz", true)
+	r.SetTheme(nil)
+	if !r.Pixels {
+		t.Error("a reset left the pixels")
+	}
+	r.SetTheme(&Theme{Accent: "#008080"})
+	if r.Pixels {
+		t.Error("a theme kept the pixels")
 	}
 }

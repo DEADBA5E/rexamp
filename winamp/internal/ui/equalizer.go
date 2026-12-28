@@ -14,6 +14,8 @@ type Equalizer struct {
 	// ! band is the chosen slider: 0 is the preamp, and the bands follow.
 	band     int
 	dragging bool
+	// ! lastY is the row of the drag on the chosen slider, so a sideways drag can paint the bands between.
+	lastY int
 }
 
 var bandNames = []string{"PRE", "60", "170", "310", "600", "1K", "3K", "6K", "12K", "14K", "16K"}
@@ -45,49 +47,51 @@ func (q *Equalizer) layout() eqLayout {
 }
 
 func (q *Equalizer) Frame() Frame {
-	rows := blank(q.width, q.height, metal)
+	c := q.colors()
+	rows := blank(q.width, q.height, c.eq.bg)
 	if q.width < 46 || q.height < 7 {
-		rows.put(0, 0, fit("The equalizer needs 46 x 7", q.width), silver)
+		rows.put(0, 0, fit("The equalizer needs 46 x 7", q.width), c.eq.text)
 		return rows
 	}
 	d, l := q.deck, q.layout()
-	rows.title("WINAMP EQUALIZER")
-	rows.button(l.on, "ON", d.EQ.On)
-	rows.button(l.preset, "‹ "+cmp.Or(d.Preset, "Custom")+" ›", false)
+	rows.title(c.eq, "WINAMP EQUALIZER")
+	rows.button(c.eq, l.on, "ON", d.EQ.On)
+	rows.button(c.eq, l.preset, "‹ "+cmp.Or(d.Preset, "Custom")+" ›", false)
 	q.drawCurve(rows, l.curve)
 	for i, r := range l.sliders {
 		q.drawSlider(rows, r, i)
-		name, fg := bandNames[i], dim
+		name, fg := bandNames[i], c.eq.label
 		if i == q.band {
-			fg = white
+			fg = c.eq.bright
 		}
 		rows.put(r.x+(4-len(name))/2, l.labels, name, fg)
 	}
 	first := l.sliders[1]
 	last := l.sliders[len(l.sliders)-1]
 	if first.x-l.sliders[0].x > 8 {
-		rows.put(first.x-4, first.y, "+12", dim)
-		rows.put(first.x-4, first.y+first.h/2, "  0", dim)
-		rows.put(first.x-4, first.y+first.h-1, "-12", dim)
+		rows.put(first.x-4, first.y, "+12", c.eq.label)
+		rows.put(first.x-4, first.y+first.h/2, "  0", c.eq.label)
+		rows.put(first.x-4, first.y+first.h-1, "-12", c.eq.label)
 	}
 	gain := fmt.Sprintf("%+.0f dB", d.Band(q.band-1))
 	if x := last.x + 4; x+len(gain) < q.width {
-		rows.put(x, first.y, gain, lcd)
+		rows.put(x, first.y, gain, c.gain)
 	}
 	return rows
 }
 
 func (q *Equalizer) drawSlider(rows Frame, r rect, i int) {
+	p := q.colors()
 	gain := q.deck.Band(i - 1)
 	at := (gain + audio.MaxGain) / (2 * audio.MaxGain)
-	hue := heat(at)
+	hue := p.band.at(at)
 	if !q.deck.EQ.On {
-		hue = groove
+		hue = p.bandOff
 	}
 	high := r.h * 2
 	handle := int((1-at)*float64(high-2) + 0.5)
 	for y := range high {
-		c := shade
+		c := p.empty
 		if y > handle {
 			c = hue
 		}
@@ -95,9 +99,9 @@ func (q *Equalizer) drawSlider(rows Frame, r rect, i int) {
 	}
 	for x := range r.w {
 		for y := range 2 {
-			c := silver
+			c := p.eq.thumb
 			if i == q.band {
-				c = white
+				c = p.eq.bright
 			}
 			rows.dot(r.x+x, r.y*2+handle+y, c)
 		}
@@ -108,7 +112,8 @@ func (q *Equalizer) drawCurve(rows Frame, r rect) {
 	if r.w <= 0 {
 		return
 	}
-	rows.fill(r, black)
+	p := q.colors()
+	rows.fill(r, p.curveBg)
 	eq := q.deck.EQ
 	eq.On, eq.Preamp = true, 0
 	high := r.h * 2
@@ -120,9 +125,9 @@ func (q *Equalizer) drawCurve(rows Frame, r rect) {
 		if last < 0 {
 			last = y
 		}
-		hue := heat((gain + audio.MaxGain) / (2 * audio.MaxGain))
+		hue := p.curve.at((gain + audio.MaxGain) / (2 * audio.MaxGain))
 		if !q.deck.EQ.On {
-			hue = dim
+			hue = p.eq.label
 		}
 		for dot := min(y, last); dot <= max(y, last); dot++ {
 			rows.dot(r.x+x, r.y*2+dot, hue)
@@ -187,15 +192,60 @@ func (q *Equalizer) mouse(e Event) {
 		}
 		for i, r := range l.sliders {
 			if r.has(e.X, e.Y) {
-				q.band, q.dragging = i, true
+				q.band, q.dragging, q.lastY = i, true, e.Y
 			}
 		}
 		q.dragTo(l, e.Y)
 	case "move":
-		q.dragTo(l, e.Y)
+		q.paint(l, e.X, e.Y)
 	case "release":
 		q.dragging = false
 	}
+}
+
+// paint follows a drag that started on a band: moving sideways onto other bands, within their
+// span, sets each one passed, its row taken on the line from where the drag was to where it is, as Winamp lets a
+// curve be drawn across the sliders. The preamp is only ever dragged on its own.
+func (q *Equalizer) paint(l eqLayout, x, y int) {
+	if !q.dragging {
+		return
+	}
+	to := q.band
+	// ! Outside the bands' span the drag stays on its band, so it can leave the sliders sideways.
+	span := x >= l.sliders[1].x && x < l.sliders[len(l.sliders)-1].x+l.sliders[len(l.sliders)-1].w
+	if q.band > 0 && span {
+		best := math.MaxInt
+		for i := 1; i < len(l.sliders); i++ {
+			r := l.sliders[i]
+			if gap := abs(x - (r.x + r.w/2)); gap < best {
+				best, to = gap, i
+			}
+		}
+	}
+	from, fromY := q.band, q.lastY
+	step := 1
+	if to < from {
+		step = -1
+	}
+	for i := from; ; i += step {
+		row := y
+		if to != from {
+			row = fromY + (y-fromY)*(i-from)/(to-from)
+		}
+		q.band = i
+		q.dragTo(l, row)
+		if i == to {
+			break
+		}
+	}
+	q.lastY = y
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
 }
 
 func (q *Equalizer) dragTo(l eqLayout, y int) {

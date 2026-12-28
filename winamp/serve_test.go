@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"rexwinamp/internal/audio"
 	"rexwinamp/internal/deck"
+	"rexwinamp/internal/ui"
 )
 
 func testHost(t *testing.T) (*host, map[string][]update) {
@@ -21,6 +23,7 @@ func testHost(t *testing.T) (*host, map[string][]update) {
 	}
 	return &host{
 		deck:   deck.New(t.Context(), engine, ""),
+		looks:  ui.NewLooks(),
 		blocks: map[string]*block{},
 		send:   func(u update) error { sent[u.Block] = append(sent[u.Block], u); return nil },
 	}, sent
@@ -80,5 +83,27 @@ func TestWindowOpensThePathOnce(t *testing.T) {
 	}
 	if strings.Count(string(data), "/music/a.mp3") != 1 {
 		t.Error("more than one block opens the path")
+	}
+}
+
+func TestPaneButtonsTalkToThePlugin(t *testing.T) {
+	h, sent := testHost(t)
+	h.script(t, `{"block":"m","view":"main"}`, `{"block":"m","size":[80,12]}`)
+	main := h.blocks["m"].view.(*ui.Main)
+	h.script(t, `{"block":"m","panes":{"equalizer":true,"playlist":false}}`)
+	if !strings.Contains(main.Frame().Text(), "EQ") {
+		t.Fatal("no EQ button")
+	}
+	row := strings.Split(main.Frame().Text(), "\n")[4]
+	x := len([]rune(row[:strings.Index(row, "EQ")]))
+	h.script(t, `{"block":"m","mouse":"press","x":`+strconv.Itoa(x)+`,"y":4}`, `{"block":"m","mouse":"release","x":`+strconv.Itoa(x)+`,"y":4}`)
+	var asked []string
+	for _, u := range sent["m"] {
+		if u.Pane != "" {
+			asked = append(asked, u.Pane)
+		}
+	}
+	if len(asked) != 1 || asked[0] != "equalizer" {
+		t.Errorf("the plugin was asked for %v", asked)
 	}
 }

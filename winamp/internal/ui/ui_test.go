@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -56,7 +57,7 @@ func wait(d *deck.Deck) {
 
 func view(t *testing.T, kind string, d *deck.Deck, width, height int) View {
 	t.Helper()
-	v, err := New(kind, d, func() time.Time { return start })
+	v, err := New(kind, d, NewLooks(), func() time.Time { return start })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +168,7 @@ func TestEqualizerSliders(t *testing.T) {
 		t.Errorf("the bottom of a slider is %v dB", d.Band(2))
 	}
 	press(q, "p")
-	if d.Preset != "Classical" || !d.EQ.On || !strings.Contains(q.Frame().Text(), "Classical") {
+	if d.Preset != "Flat" || !d.EQ.On || !strings.Contains(q.Frame().Text(), "Flat") {
 		t.Errorf("preset %q", d.Preset)
 	}
 	press(q, "f", "right", "up")
@@ -252,5 +253,84 @@ func TestPlaylistFiles(t *testing.T) {
 	press(p, "enter")
 	if names(d) != "Song" || d.Message == "" {
 		t.Error("a missing file replaced the playlist")
+	}
+}
+
+func TestPlaylistScrollbarDrags(t *testing.T) {
+	var names []string
+	for i := range 100 {
+		names = append(names, fmt.Sprint("t", i))
+	}
+	p := view(t, "playlist", testDeck(t, names...), 60, 12).(*Playlist)
+	p.Frame()
+	track, at, size, ok := p.thumb()
+	if !ok || at != 0 {
+		t.Fatalf("thumb at %d, ok %v", at, ok)
+	}
+	x := track.x
+	p.Handle(Event{Mouse: "press", X: x, Y: track.y})
+	p.Handle(Event{Mouse: "move", X: x, Y: track.y + track.h})
+	p.Frame()
+	if want := 100 - p.rows(); p.offset != want {
+		t.Errorf("dragged to the bottom, the list is at %d, want %d", p.offset, want)
+	}
+	p.Handle(Event{Mouse: "move", X: 0, Y: track.y})
+	p.Handle(Event{Mouse: "release", X: 0, Y: track.y})
+	p.Frame()
+	if p.offset != 0 {
+		t.Errorf("dragged back up, the list is at %d", p.offset)
+	}
+	if p.cursor != 0 || p.deck.Current >= 0 && p.deck.Current != 0 {
+		t.Error("dragging the thumb moved the cursor or played a track")
+	}
+	p.Handle(Event{Mouse: "press", X: x, Y: track.y + track.h - 1})
+	p.Handle(Event{Mouse: "release", X: x, Y: track.y + track.h - 1})
+	p.Frame()
+	if _, at2, _, _ := p.thumb(); at2+size != track.h {
+		t.Errorf("a click at the track's end left the thumb at %d of %d", at2, track.h)
+	}
+	p.Handle(Event{Mouse: "move", X: x, Y: track.y})
+	if p.offset == 0 {
+		t.Error("the thumb followed the mouse after release")
+	}
+}
+
+func TestPaneButtons(t *testing.T) {
+	d := testDeck(t, "one")
+	m := view(t, "main", d, 80, 12).(*Main)
+	l, c := m.layout(), m.colors()
+	// ! EQ and PL end the slider row, right of the balance, as in Winamp.
+	if l.eq.y != l.balance.y || l.eq.x <= l.balance.x+l.balance.w || l.pl.x <= l.eq.x+l.eq.w || l.pl.x+l.pl.w > 80 {
+		t.Fatalf("EQ at %+v and PL at %+v, after BAL at %+v", l.eq, l.pl, l.balance)
+	}
+	text := m.Frame().Text()
+	if !strings.Contains(text, "EQ") || !strings.Contains(text, "PL") {
+		t.Errorf("no EQ and PL buttons: %q", text)
+	}
+	lit := func(r rect) bool { return m.Frame()[r.y][r.x].bg == c.main.pushed }
+	if lit(l.eq) || lit(l.pl) {
+		t.Error("a button is lit before the plugin says a pane shows")
+	}
+	m.SetPanes(Panes{Playlist: true})
+	if lit(l.eq) || !lit(l.pl) {
+		t.Errorf("with the playlist shown, EQ lit %v and PL lit %v", lit(l.eq), lit(l.pl))
+	}
+	click := func(r rect) {
+		m.Handle(Event{Mouse: "press", X: r.x + 1, Y: r.y})
+		m.Handle(Event{Mouse: "release", X: r.x + 1, Y: r.y})
+	}
+	click(l.eq)
+	if got := m.Toggled(); got != "equalizer" || m.Toggled() != "" {
+		t.Errorf("EQ asked for %q, or asked twice", got)
+	}
+	if d.EQ.On {
+		t.Error("EQ switched the equalizer on")
+	}
+	click(l.pl)
+	if got := m.Toggled(); got != "playlist" {
+		t.Errorf("PL asked for %q", got)
+	}
+	if !lit(l.pl) {
+		t.Error("a click changed the light before the plugin answered")
 	}
 }

@@ -53,6 +53,24 @@ type settings struct {
 	Repeat  bool            `json:"repeat"`
 	EQ      audio.Equalizer `json:"eq"`
 	Preset  string          `json:"preset"`
+	// Custom is the last curve set by hand, kept as a stop in the preset cycle, or nil.
+	Custom *[10]float64 `json:"custom,omitempty"`
+	// Skin is the file of the skin shown, or empty for the built-in look.
+	Skin string `json:"skin,omitempty"`
+	// Pixels is whether the skin shows its own pixels, or only its colors.
+	Pixels bool `json:"pixels,omitempty"`
+	// Skins is the folder of skins, if not the default one.
+	Skins string `json:"skins,omitempty"`
+	// Theme is the colors chosen over the skin's, or nil.
+	Theme *Theme `json:"theme,omitempty"`
+}
+
+// Theme is a color to derive every other from, or colors by name, or both.
+type Theme struct {
+	Accent  string            `json:"accent,omitempty"`
+	Palette map[string]string `json:"palette,omitempty"`
+	// Points is how many hues the derived colors use: 1 to 4, and 0 is 1.
+	Points int `json:"points,omitempty"`
 }
 
 // Deck is used by one goroutine. Slow work runs beside it and comes back through Later.
@@ -102,6 +120,22 @@ func New(ctx context.Context, engine Engine, file string) *Deck {
 	d.SetBalance(d.Balance)
 	d.changed = false
 	return d
+}
+
+// Peek reads the settings saved in file, for a look at them without a player. The deck can't play or save.
+func Peek(file string) (*Deck, error) {
+	d := &Deck{settings: settings{Current: -1}}
+	data, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return d, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &d.settings)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reading the settings: %w", err)
+	}
+	return d, nil
 }
 
 // Save writes the deck if it changed since the last time.
@@ -171,7 +205,7 @@ func (d *Deck) probe(t Track) {
 			if info.Title != "" {
 				at.Title, at.Artist = info.Title, info.Artist
 			}
-			at.Bitrate, at.Rate, at.Channels = info.Bitrate, info.Rate, info.Channels
+			at.Album, at.Bitrate, at.Rate, at.Channels = info.Album, info.Bitrate, info.Rate, info.Channels
 			if info.Seconds > 0 && !(i == d.Current && d.sound != nil) {
 				at.Seconds = info.Seconds
 			}
@@ -384,8 +418,13 @@ func (d *Deck) Pause() {
 	}
 }
 
+// Seek moves to a time in the track. Stopped, it loads the current track paused there, so a
+// play that follows starts at that time.
 func (d *Deck) Seek(seconds float64) {
 	if d.state == Stopped {
+		if d.Current >= 0 && d.Current < len(d.Tracks) {
+			d.load(d.Current, max(0, seconds), true)
+		}
 		return
 	}
 	seconds = max(0, seconds)
@@ -487,6 +526,22 @@ func (d *Deck) ToggleShuffle() {
 
 func (d *Deck) ToggleRepeat() { d.Repeat, d.changed = !d.Repeat, true }
 
+// SetSkin sets the skin's file, or the built-in look for "", and whether its own pixels are drawn.
+func (d *Deck) SetSkin(file string, pixels bool) { d.Skin, d.Pixels, d.changed = file, pixels, true }
+
+// ChooseSkin picks a skin by its file, or the built-in look for "", and drops any theme: of a theme
+// and a skin, the one chosen last decides the colors.
+func (d *Deck) ChooseSkin(file string) { d.Skin, d.Theme, d.changed = file, nil, true }
+
+// SetTheme chooses colors over the skin's, or nil for none. A theme leaves the skin's own pixels, which
+// would hide its colors.
+func (d *Deck) SetTheme(t *Theme) {
+	d.Theme, d.changed = t, true
+	if t != nil {
+		d.Pixels = false
+	}
+}
+
 func (d *Deck) ToggleEQ() {
 	d.EQ.On = !d.EQ.On
 	d.apply()
@@ -511,16 +566,42 @@ func (d *Deck) Band(band int) float64 {
 	return d.EQ.Gains[band]
 }
 
-// StepPreset goes to the next or previous preset, and turns the equalizer on to hear it.
+// StepPreset goes to the next or previous preset, and turns the equalizer on to hear it. A curve set
+// by hand is kept as one more stop after the presets, so stepping away from it never loses it.
 func (d *Deck) StepPreset(direction int) {
+	d.keepCustom()
+	stops := len(Presets)
+	if d.Custom != nil {
+		stops++
+	}
 	at := slices.IndexFunc(Presets, func(p Preset) bool { return p.Name == d.Preset })
-	at = (max(at, 0) + direction + len(Presets)) % len(Presets)
-	d.Preset, d.EQ.Gains, d.EQ.On = Presets[at].Name, Presets[at].Gains, true
+	if at < 0 {
+		at = 0
+		if d.Custom != nil {
+			at = len(Presets)
+		}
+	}
+	at = (at + direction + stops) % stops
+	if at == len(Presets) {
+		d.Preset, d.EQ.Gains = "", *d.Custom
+	} else {
+		d.Preset, d.EQ.Gains = Presets[at].Name, Presets[at].Gains
+	}
+	d.EQ.On = true
 	d.apply()
+}
+
+// keepCustom saves the curve shown when it was set by hand, before a preset replaces it.
+func (d *Deck) keepCustom() {
+	if d.Preset == "" {
+		gains := d.EQ.Gains
+		d.Custom = &gains
+	}
 }
 
 // Flatten puts every slider in the middle.
 func (d *Deck) Flatten() {
+	d.keepCustom()
 	d.EQ = audio.Equalizer{On: d.EQ.On}
 	d.Preset = Presets[0].Name
 	d.apply()
