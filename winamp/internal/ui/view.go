@@ -80,7 +80,7 @@ func (b *base) common(key string) bool {
 		b.looks.next(d, b.now())
 	case "shift+k":
 		_ = b.looks.Choose(d, "", b.now())
-	case "p":
+	case "d":
 		if d.Skin == "" {
 			d.Message = "Choose a skin with k first"
 			break

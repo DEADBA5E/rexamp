@@ -28,7 +28,7 @@ var help = [][2]string{
 	{"t f", "time left, visualizer"},
 	{"e E", "equalizer on/off, next preset"},
 	{", .", "balance left, right"},
-	{"k K p", "next skin, no skin, pixels"},
+	{"k K", "next skin, no skin"},
 	{"o a i d V", "help, window, info, pixels, vis (V needs shift)"},
 	{"esc", "close"},
 }
@@ -134,7 +134,7 @@ func (m *Main) clutterPress(letter byte) {
 	case 'I':
 		toggle(panelInfo)
 	case 'D':
-		m.common("p")
+		m.common("d")
 	case 'V':
 		m.display = (m.display + 1) % displays
 	}

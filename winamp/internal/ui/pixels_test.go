@@ -107,9 +107,9 @@ func TestChoosingSkins(t *testing.T) {
 	if filepath.Base(d.Skin) != "alpha.WSZ" {
 		t.Errorf("cycling past a broken skin came to %q", d.Skin)
 	}
-	press(m, "p")
+	press(m, "d")
 	if !d.Pixels || strings.Contains(m.Frame().Text(), "VOL") {
-		t.Error("p did not show pixels")
+		t.Error("d did not show pixels")
 	}
 	if err := m.looks.Choose(d, "beta", start); err != nil || filepath.Base(d.Skin) != "Beta.wsz" {
 		t.Errorf("choose by name: %v, %q", err, d.Skin)

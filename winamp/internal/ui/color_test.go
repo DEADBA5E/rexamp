@@ -144,7 +144,7 @@ func TestChoosingASkinDropsTheTheme(t *testing.T) {
 	if got := m.colors().main.bg; got != 0x203040 {
 		t.Errorf("a theme set after the skin shows %06x", int32(got))
 	}
-	press(m, "p")
+	press(m, "d")
 	if d.Theme == nil {
 		t.Error("toggling pixels dropped the theme")
 	}

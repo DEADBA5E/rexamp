@@ -29,7 +29,7 @@ Then, in a Rex terminal, open a file, a folder or an `.m3u` playlist. A new tab 
 
 Put classic Winamp 2 skins, `.wsz` or `.zip` files, in `rexwinamp/skins` in your user settings folder, or set `"skins"` in `winamp.json` to another folder. Then press `k` for the next skin and `Shift+K` for none.
 
-A skin colors every block: the window, buttons, clock, sliders, equalizer, spectrum and playlist take their colors from its bitmaps, with text kept readable. Press `p` to see the skin's own pixels in the main window instead, two to a cell, with the clock, title, sliders and buttons drawn from its sprites. They are as sharp as the block is wide: at 275 columns, one cell is one pixel across.
+A skin colors every block: the window, buttons, clock, sliders, equalizer, spectrum and playlist take their colors from its bitmaps, with text kept readable. Press `d` to see the skin's own pixels in the main window instead, two to a cell, with the clock, title, sliders and buttons drawn from its sprites. They are as sharp as the block is wide: at 275 columns, one cell is one pixel across.
 
 To see a skin without the player, print it:
 
