@@ -81,7 +81,7 @@ func (b *base) common(key string) bool {
 		b.looks.next(d, b.now())
 	case "j":
 		b.looks.random(d, b.now())
-	case "w":
+	case "shift+w":
 		d.StepPreset(-1)
 	case "shift+t":
 		t := randomTheme()

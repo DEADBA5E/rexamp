@@ -328,7 +328,7 @@ func TestWheelTurnsWhatIsUnder(t *testing.T) {
 	}
 }
 
-// j shows a random skin other than the one shown, and w steps back through the presets.
+// j shows a random skin other than the one shown, and shift+w steps back through the presets.
 func TestRandomSkinAndPreviousPreset(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"a.wsz", "b.wsz", "c.wsz"} {
@@ -349,7 +349,7 @@ func TestRandomSkinAndPreviousPreset(t *testing.T) {
 	}
 	press(m, "shift+e")
 	next := d.Preset
-	press(m, "shift+e", "w")
+	press(m, "shift+e", "shift+w")
 	if d.Preset != next {
 		t.Errorf("w after two steps forward came to %q, want %q", d.Preset, next)
 	}
