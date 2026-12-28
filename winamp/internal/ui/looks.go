@@ -2,6 +2,7 @@ package ui
 
 import (
 	"errors"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -177,6 +178,23 @@ func (l *Looks) Choose(d *deck.Deck, name string, now time.Time) error {
 }
 
 // next shows the skin after the current one in the folder.
+// random shows a skin from the skins folder picked at random, other than the one shown.
+func (l *Looks) random(d *deck.Deck, now time.Time) {
+	skins := slices.DeleteFunc(l.list(d), func(f string) bool { return f == d.Skin })
+	if len(skins) == 0 {
+		d.Message = "No other skins in " + shorten(l.folder(d)) + "."
+		return
+	}
+	rand.Shuffle(len(skins), func(i, j int) { skins[i], skins[j] = skins[j], skins[i] })
+	for _, f := range skins {
+		err := l.Choose(d, f, now)
+		if err == nil {
+			return
+		}
+		d.Message = err.Error()
+	}
+}
+
 func (l *Looks) next(d *deck.Deck, now time.Time) {
 	skins := l.list(d)
 	if len(skins) == 0 {

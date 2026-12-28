@@ -1,10 +1,13 @@
 package ui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"rexwinamp/internal/skin"
+	"rexwinamp/internal/skin/skintest"
 )
 
 // clutterColumn reads the letters of the clutterbar off a frame.
@@ -322,5 +325,32 @@ func TestWheelTurnsWhatIsUnder(t *testing.T) {
 	m.Handle(Event{Mouse: "wheelup", X: l.seek.x + 3, Y: l.seek.y})
 	if d.Volume != volume-2 || d.Balance != 5 {
 		t.Error("over the seek bar of a stopped track the wheel moved the volume or balance")
+	}
+}
+
+// j shows a random skin other than the one shown, and w steps back through the presets.
+func TestRandomSkinAndPreviousPreset(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a.wsz", "b.wsz", "c.wsz"} {
+		if err := os.WriteFile(filepath.Join(dir, name), skintest.Zip(skintest.Classic()), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := testDeck(t, "one")
+	m := view(t, "main", d, 80, 12).(*Main)
+	m.looks.Folder = dir
+	press(m, "j")
+	for range 10 {
+		shown := d.Skin
+		press(m, "j")
+		if d.Skin == "" || d.Skin == shown {
+			t.Fatalf("j went from %q to %q", shown, d.Skin)
+		}
+	}
+	press(m, "shift+e")
+	next := d.Preset
+	press(m, "shift+e", "w")
+	if d.Preset != next {
+		t.Errorf("w after two steps forward came to %q, want %q", d.Preset, next)
 	}
 }

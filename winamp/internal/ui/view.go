@@ -78,6 +78,10 @@ func (b *base) common(key string) bool {
 		d.SetBalance(d.Balance + 10)
 	case "k":
 		b.looks.next(d, b.now())
+	case "j":
+		b.looks.random(d, b.now())
+	case "w":
+		d.StepPreset(-1)
 	case "shift+k":
 		_ = b.looks.Choose(d, "", b.now())
 	case "d":
