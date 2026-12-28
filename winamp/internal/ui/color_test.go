@@ -15,7 +15,7 @@ import (
 
 func TestSeedDerivesALegibleTheme(t *testing.T) {
 	for _, seed := range []string{"#008080", "#000000", "#ffffff", "#ff0000", "#0000ff", "#ffff00", "#102030"} {
-		for _, points := range []int{1, 2, 3} {
+		for _, points := range []int{1, 2, 3, 4} {
 			legibleTheme(t, seed, points)
 		}
 	}
@@ -89,9 +89,9 @@ func TestParseTheme(t *testing.T) {
 }
 
 func TestParseThemeRejectsOtherPoints(t *testing.T) {
-	for _, points := range []string{"0", "4", "-1"} {
+	for _, points := range []string{"0", "5", "-1"} {
 		_, err := ParseTheme([]byte(`{"accent":"#5a8f3c","points":` + points + `}`))
-		if err == nil || !strings.Contains(err.Error(), "must be 1, 2 or 3") {
+		if err == nil || !strings.Contains(err.Error(), "must be 1, 2, 3 or 4") {
 			t.Errorf("%s points: %v", points, err)
 		}
 	}
@@ -164,6 +164,7 @@ func TestPointsTurnTheHues(t *testing.T) {
 		1: {},
 		2: {"accent": 180, "highlight": 180},
 		3: {"accent": 120, "highlight": 240, "selection": 240},
+		4: {"accent": 90, "highlight": 180, "selection": 270},
 	} {
 		r, err := resolve(&deck.Theme{Accent: "#5a8f3c", Points: points})
 		if err != nil {
@@ -180,7 +181,7 @@ func TestPointsTurnTheHues(t *testing.T) {
 
 func TestPaletteWinsOverPoints(t *testing.T) {
 	given := map[string]string{"accent": "#000001", "highlight": "#000002", "selection": "#000003"}
-	for _, points := range []int{2, 3} {
+	for _, points := range []int{2, 3, 4} {
 		r, err := resolve(&deck.Theme{Accent: "#5a8f3c", Palette: given, Points: points})
 		if err != nil {
 			t.Fatal(err)

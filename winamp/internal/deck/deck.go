@@ -69,7 +69,7 @@ type settings struct {
 type Theme struct {
 	Accent  string            `json:"accent,omitempty"`
 	Palette map[string]string `json:"palette,omitempty"`
-	// Points is how many hues the derived colors use: 1, 2 or 3, and 0 is 1.
+	// Points is how many hues the derived colors use: 1 to 4, and 0 is 1.
 	Points int `json:"points,omitempty"`
 }
 

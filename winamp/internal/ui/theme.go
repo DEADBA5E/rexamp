@@ -35,7 +35,7 @@ func ParseTheme(data []byte) (*deck.Theme, error) {
 	}
 	t := a.Theme
 	if a.Points != nil {
-		if t.Points = *a.Points; t.Points < 1 || t.Points > 3 {
+		if t.Points = *a.Points; t.Points < 1 || t.Points > 4 {
 			return nil, badPoints(t.Points)
 		}
 	}
@@ -52,7 +52,7 @@ func ParseTheme(data []byte) (*deck.Theme, error) {
 }
 
 func badPoints(n int) error {
-	return fmt.Errorf("points is %d: it must be 1, 2 or 3", n)
+	return fmt.Errorf("points is %d: it must be 1, 2, 3 or 4", n)
 }
 
 func parseColor(s string) (color, error) {
@@ -65,9 +65,10 @@ func parseColor(s string) (color, error) {
 
 // resolve gives every role a color: the palette's own as they are, and the rest derived from a seed.
 // With 2 points accent and highlight take the seed's opposite hue. With 3, accent is a third of the
-// way around from the seed, and highlight and selection are two thirds.
+// way around from the seed, and highlight and selection are two thirds. With 4, accent, highlight and
+// selection are one, two and three quarters of the way around.
 func resolve(t *deck.Theme) (map[string]color, error) {
-	if t.Points < 0 || t.Points > 3 {
+	if t.Points < 0 || t.Points > 4 {
 		return nil, badPoints(t.Points)
 	}
 	given := map[string]color{}
@@ -106,6 +107,8 @@ func resolve(t *deck.Theme) (map[string]color, error) {
 		accentHue, highlightHue = hue+math.Pi, hue+math.Pi
 	case 3:
 		accentHue, highlightHue, selectionHue = hue+2*math.Pi/3, hue+4*math.Pi/3, hue+4*math.Pi/3
+	case 4:
+		accentHue, highlightHue, selectionHue = hue+math.Pi/2, hue+math.Pi, hue+3*math.Pi/2
 	}
 
 	out := map[string]color{}
