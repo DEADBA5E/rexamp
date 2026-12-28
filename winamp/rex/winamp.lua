@@ -22,16 +22,37 @@ local function session_of(block)
 end
 
 -- ! Rex can't size a window, so the torn-off one is shaped through macOS: Winamp's three windows
--- ! stacked, narrow and tall. It needs Accessibility access for Rex Server; without it this does nothing.
+-- ! stacked, at the narrowest width Rex allows. The window is found by its title, which starts with
+-- ! the tab's label, once it appears. It needs Accessibility access for Rex Server; without it this
+-- ! does nothing.
 local shape_script = [[
-delay 0.4
-tell application "System Events" to tell (first process whose name is "Rex")
-  set size of front window to {560, 980}
-end tell
+on run argv
+  set prefix to (item 1 of argv) & " - "
+  tell application "System Events" to tell (first process whose name is "Rex")
+    repeat 20 times
+      set found to (windows whose name starts with prefix)
+      if (count of found) > 0 then
+        set size of item 1 of found to {720, 1215}
+        return
+      end if
+      delay 0.1
+    end repeat
+  end tell
+end run
 ]]
 
-local function shape()
-  rex.exec.start({ "osascript", "-e", shape_script }, { env = { PATH = rex.exec.login_path() } })
+local function shape(block)
+  local view = rex.call("session.view", { session_id = session_of(block) }) or {}
+  for _, window in ipairs(view.windows or {}) do
+    for _, layer in ipairs(window.layers or {}) do
+      for _, other in ipairs(layer.blocks or {}) do
+        if other.block_id == block.id then
+          rex.exec.start({ "osascript", "-e", shape_script, window.label }, { env = { PATH = rex.exec.login_path() } })
+          return
+        end
+      end
+    end
+  end
 end
 
 -- ! Moving a tab to a new window is an action of the Rex app, which the server asks it to do.
@@ -60,7 +81,7 @@ local function detach(block)
   if problem and tostring(problem):find("not_supported", 1, true) then
     problem = perform("client.window.close")
   elseif not problem then
-    shape()
+    shape(block)
   end
   if problem then rex.log("warn", "winamp: moving the tab: " .. tostring(problem)) end
 end
