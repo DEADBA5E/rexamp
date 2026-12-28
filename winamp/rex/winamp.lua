@@ -73,16 +73,27 @@ end
 
 local function trace(text) rex.log("warn", "winamp: window: " .. text) end
 
+-- ! running keeps each osascript process referenced until it reports, so Lua's collector leaves it alone.
+local running = {}
+
 local function osa(args)
   local argv = { "osascript", "-l", "JavaScript", "-e", frame_script }
   for _, a in ipairs(args) do argv[#argv + 1] = tostring(a) end
   trace("shaping with " .. table.concat(args, " ", 2))
-  local _, problem = rex.exec.start(argv, {
+  local key = {}
+  local process, problem = rex.exec.start(argv, {
     env = { PATH = rex.exec.login_path() },
-    stdout = function(chunk) trace("shaping: " .. chunk) end,
-    stderr = function(chunk) trace("shaping error: " .. chunk) end,
+    stdout = function(chunk)
+      trace("shaping: " .. chunk)
+      running[key] = nil
+    end,
+    stderr = function(chunk)
+      trace("shaping error: " .. chunk)
+      running[key] = nil
+    end,
   })
   if problem then trace("could not start osascript: " .. tostring(problem)) end
+  running[key] = process
 end
 
 -- ! Moving a tab to a new window is an action of the Rex app, which the server asks it to do.
@@ -116,11 +127,11 @@ local function detach(block)
     local result = rex.exec({ "osascript", "-l", "JavaScript", "-e", frame_script, tostring(name), "read" })
     trace("read: " .. tostring(result and result.stdout) .. tostring(result and result.stderr))
     local ok, frame = pcall(rex.json.decode, result and result.stdout or "")
-    if ok and type(frame) == "table" and #frame == 4 then block.state.window = frame end
+    if ok and type(frame) == "table" and #frame == 4 then block.state.window_frame = frame end
     problem = perform("client.window.close")
     trace("close: " .. (problem and tostring(problem) or "ok"))
   elseif not problem and name then
-    local f = block.state.window or { 720, 1215 }
+    local f = block.state.window_frame or { 720, 1215 }
     local args = { name, "shape", f[1], f[2] }
     if f[3] and f[4] then args[5], args[6] = f[3], f[4] end
     osa(args)
