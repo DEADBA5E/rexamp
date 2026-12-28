@@ -12,6 +12,9 @@ import (
 // ! The letters of Winamp's clutterbar. A stands for always on top, which in a terminal is a window of its own.
 const clutterLetters = "OAIDV"
 
+// ! clutterTips name what each letter of the clutterbar does, shown beside it while the pointer is on it.
+var clutterTips = map[byte]string{'O': "key help", 'A': "own window", 'I': "track info", 'D': "pixels", 'V': "visualizer"}
+
 const (
 	panelHelp = "help"
 	panelInfo = "info"
@@ -157,21 +160,36 @@ func (m *Main) drawClutter(frame Frame) {
 		case letter == 'D' && m.looks.skin == nil:
 			at.fg = faint
 		}
+		// ! The letter under the pointer grows into its tip, drawn over whatever is to its right.
+		if letter == m.hover {
+			tip := " " + string(letter) + " " + clutterTips[letter] + " "
+			frame.put(area.x+(area.w-1)/2-1, rows[i], fit(tip, m.width-area.x), c.screen)
+			for x := range len([]rune(tip)) {
+				if cell := frame.at(area.x+(area.w-1)/2-1+x, rows[i]); cell != nil {
+					cell.fg, cell.bg = c.screen, ink
+				}
+			}
+		}
 	}
 }
 
 // drawPanel writes the open panel in a rectangle, to the right of the clutterbar.
 func (m *Main) drawPanel(rows Frame, r rect) {
+	c := m.colors()
+	label := legible(mix(c.marquee, c.screen, 0.35), c.screen, forGraphic)
+	// ! A rule keeps the clutterbar's letters from reading as labels of the panel's rows.
 	if area, _, ok := m.clutter(); ok {
 		right := r.x + r.w
 		r.x = max(r.x, area.x+area.w+1)
+		for y := r.y; y < r.y+r.h && r.x < right; y++ {
+			rows.put(r.x, y, "│", label)
+		}
+		r.x += 2
 		r.w = right - r.x
 	}
 	if r.w <= 0 {
 		return
 	}
-	c := m.colors()
-	label := legible(mix(c.marquee, c.screen, 0.35), c.screen, forGraphic)
 	text := legible(c.marquee, c.screen, forText)
 	line := func(i, indent int, name, value string) {
 		if i >= r.h {

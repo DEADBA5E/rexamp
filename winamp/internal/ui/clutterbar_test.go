@@ -241,3 +241,17 @@ func TestEqualizerDragPaintsBands(t *testing.T) {
 		t.Errorf("the preamp moved to %v", d.Band(-1))
 	}
 }
+
+// A clutterbar letter under the pointer grows into a short tip, and loses it when the pointer leaves.
+func TestClutterbarTips(t *testing.T) {
+	m := view(t, "main", testDeck(t, "one"), 80, 12).(*Main)
+	area, rows, _ := m.clutter()
+	m.Handle(Event{Mouse: "move", X: area.x, Y: rows[2]})
+	if line := m.Frame().Text(); !strings.Contains(line, "I track info") {
+		t.Errorf("no tip for I: %q", line)
+	}
+	m.Handle(Event{Mouse: "move", X: m.width - 2, Y: rows[2]})
+	if strings.Contains(m.Frame().Text(), "track info") {
+		t.Error("the tip stayed after the pointer left")
+	}
+}

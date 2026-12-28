@@ -32,6 +32,8 @@ type Main struct {
 	panel string
 	// ! detach is set when the block's tab should move to a window of its own.
 	detach bool
+	// ! hover is the clutterbar letter under the pointer, or 0.
+	hover byte
 }
 
 type mainLayout struct {
@@ -372,6 +374,9 @@ func (m *Main) Handle(e Event) {
 }
 
 func (m *Main) mouse(e Event) {
+	if e.Mouse == "move" {
+		m.hover = m.clutterAt(e.X, e.Y)
+	}
 	if e.Mouse == "press" {
 		if letter := m.clutterAt(e.X, e.Y); letter != 0 {
 			m.drag, m.held = "", ""
