@@ -163,7 +163,7 @@ func (m *Main) drawClutter(frame Frame) {
 		// ! The letter held grows into its tip, drawn over whatever is to its right.
 		if letter == m.hover {
 			tip := " " + string(letter) + " " + clutterTips[letter] + " "
-			frame.put(area.x+(area.w-1)/2-1, rows[i], fit(tip, m.width-area.x), c.screen)
+			frame.put(area.x+(area.w-1)/2-1, rows[i], tip, c.screen)
 			for x := range len([]rune(tip)) {
 				if cell := frame.at(area.x+(area.w-1)/2-1+x, rows[i]); cell != nil {
 					cell.fg, cell.bg = c.screen, ink

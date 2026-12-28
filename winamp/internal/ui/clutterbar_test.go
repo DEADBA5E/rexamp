@@ -251,6 +251,9 @@ func TestClutterbarTips(t *testing.T) {
 	if text := m.Frame().Text(); !strings.Contains(text, "O key help") || m.panel != "" {
 		t.Errorf("a press showed %q with panel %q, want the tip and nothing pressed", text, m.panel)
 	}
+	if row := strings.Split(m.Frame().Text(), "\n")[rows[0]]; !strings.Contains(row, "open some music") {
+		t.Errorf("the tip blanked the rest of its row: %q", row)
+	}
 	m.Handle(Event{Mouse: "move", X: area.x, Y: rows[2]})
 	if !strings.Contains(m.Frame().Text(), "I track info") {
 		t.Error("dragging to I did not show its tip")

@@ -34,7 +34,8 @@ local function detach(block)
   end
   -- ! Both actions work on the focused tab and window, which the click on A has just focused. A torn-off
   -- ! tab goes back to its own window when the window it was torn into closes.
-  local torn = block.cache.torn
+  -- ! block.state outlives a restart of the plugin, so a torn-off tab is still known after a reload.
+  local torn = block.state.torn
   local _, problem = rex.call("client.perform", {
     client_id = apps[1],
     action = torn and "client.window.close" or "client.tab.move_to_new_window",
@@ -45,7 +46,7 @@ local function detach(block)
     rex.log("warn", "winamp: moving the tab: " .. tostring(problem))
     return
   end
-  block.cache.torn = not torn and { block.cache.width, block.cache.height } or nil
+  block.state.torn = not torn and { block.cache.width, block.cache.height } or nil
 end
 
 local function receive(line)
@@ -143,8 +144,8 @@ local function draw(self, frame)
   if frame.width ~= self.cache.width or frame.height ~= self.cache.height then
     self.cache.width, self.cache.height = frame.width, frame.height
     -- ! Back at the size it had before it was torn off, the tab is home again, however its window closed.
-    local torn = self.cache.torn
-    if torn and torn[1] == frame.width and torn[2] == frame.height then self.cache.torn = nil end
+    local torn = self.state.torn
+    if torn and torn[1] == frame.width and torn[2] == frame.height then self.state.torn = nil end
     send(self, { size = { frame.width, frame.height } })
   end
   if self.cache.error then
