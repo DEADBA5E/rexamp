@@ -416,8 +416,13 @@ func (d *Deck) Pause() {
 	}
 }
 
+// Seek moves to a time in the track. Stopped, it loads the current track paused there, so a
+// play that follows starts at that time.
 func (d *Deck) Seek(seconds float64) {
 	if d.state == Stopped {
+		if d.Current >= 0 && d.Current < len(d.Tracks) {
+			d.load(d.Current, max(0, seconds), true)
+		}
 		return
 	}
 	seconds = max(0, seconds)

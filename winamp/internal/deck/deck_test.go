@@ -279,3 +279,19 @@ func TestPresetsKeepTheCustomCurve(t *testing.T) {
 		t.Error("flattening lost the custom curve")
 	}
 }
+
+// A seek while stopped loads the current track paused at that time, so play starts there
+// instead of at the beginning.
+func TestSeekWhileStoppedThenPlay(t *testing.T) {
+	r := newRig(t, "", 2)
+	r.Current = 1
+	r.Seek(40)
+	r.wait()
+	if r.State() != Paused || r.Current != 1 || r.sound.playing || r.sound.at != 40 {
+		t.Fatalf("state %d, track %d, playing %v at %v", r.State(), r.Current, r.sound.playing, r.sound.at)
+	}
+	r.Play()
+	if !r.sound.playing || r.sound.at != 40 {
+		t.Errorf("play started at %v, playing %v", r.sound.at, r.sound.playing)
+	}
+}
