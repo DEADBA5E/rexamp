@@ -2,8 +2,10 @@ package ui
 
 import (
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,33 +15,41 @@ import (
 
 func TestSeedDerivesALegibleTheme(t *testing.T) {
 	for _, seed := range []string{"#008080", "#000000", "#ffffff", "#ff0000", "#0000ff", "#ffff00", "#102030"} {
-		r, err := resolve(&deck.Theme{Accent: seed})
-		if err != nil {
-			t.Fatal(err)
+		for _, points := range []int{1, 2, 3} {
+			legibleTheme(t, seed, points)
 		}
-		again, _ := resolve(&deck.Theme{Accent: seed})
-		if !maps.Equal(r, again) || len(r) != len(Roles) {
-			t.Errorf("%s is not every role, the same each time: %v", seed, r)
+	}
+}
+
+func legibleTheme(t *testing.T, seed string, points int) {
+	t.Helper()
+	theme := &deck.Theme{Accent: seed, Points: points}
+	r, err := resolve(theme)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, _ := resolve(theme)
+	if !maps.Equal(r, again) || len(r) != len(Roles) {
+		t.Errorf("%s is not every role, the same each time: %v", seed, r)
+	}
+	p := painted(r)
+	for name, pair := range map[string][2]color{
+		"text":      {p.main.text, p.main.bg},
+		"highlight": {p.main.bright, p.main.bg},
+		"clock":     {p.digits, p.screen},
+		"accent":    {r["accent"], r["background"]},
+		"playlist":  {p.list, p.listBg},
+		"current":   {p.current, p.listBg},
+		"selection": {p.selList, p.selected},
+		"buttons":   {p.main.glyph, p.main.face},
+		"title":     {p.main.titleText, p.main.titleBg},
+	} {
+		if got := contrast(pair[0], pair[1]); got < forText {
+			t.Errorf("%s with %d points: %s has a contrast of %.2f", seed, points, name, got)
 		}
-		p := painted(r)
-		for name, pair := range map[string][2]color{
-			"text":      {p.main.text, p.main.bg},
-			"highlight": {p.main.bright, p.main.bg},
-			"clock":     {p.digits, p.screen},
-			"accent":    {r["accent"], r["background"]},
-			"playlist":  {p.list, p.listBg},
-			"current":   {p.current, p.listBg},
-			"selection": {p.selList, p.selected},
-			"buttons":   {p.main.glyph, p.main.face},
-			"title":     {p.main.titleText, p.main.titleBg},
-		} {
-			if got := contrast(pair[0], pair[1]); got < forText {
-				t.Errorf("%s: %s has a contrast of %.2f", seed, name, got)
-			}
-		}
-		if got := contrast(r["dim"], r["background"]); got < forGraphic {
-			t.Errorf("%s: dim has a contrast of %.2f", seed, got)
-		}
+	}
+	if got := contrast(r["dim"], r["background"]); got < forGraphic {
+		t.Errorf("%s with %d points: dim has a contrast of %.2f", seed, points, got)
 	}
 }
 
@@ -71,9 +81,18 @@ func TestParseTheme(t *testing.T) {
 			t.Errorf("%q is %v, %v", empty, got, err)
 		}
 	}
-	for _, bad := range []string{`{"accent":"teal"}`, `{"accent":"#12345"}`, `{"palette":{"pink":"#ff00ff"}}`, `{"palette":{"text":"#+12345"}}`} {
+	for _, bad := range []string{`{"accent":"teal"}`, `{"accent":"#12345"}`, `{"palette":{"pink":"#ff00ff"}}`, `{"palette":{"text":"#+12345"}}`, `{"points":2}`} {
 		if _, err := ParseTheme([]byte(bad)); err == nil {
 			t.Errorf("%s was accepted", bad)
+		}
+	}
+}
+
+func TestParseThemeRejectsOtherPoints(t *testing.T) {
+	for _, points := range []string{"0", "4", "-1"} {
+		_, err := ParseTheme([]byte(`{"accent":"#5a8f3c","points":` + points + `}`))
+		if err == nil || !strings.Contains(err.Error(), "must be 1, 2 or 3") {
+			t.Errorf("%s points: %v", points, err)
 		}
 	}
 }
@@ -128,5 +147,46 @@ func TestChoosingASkinDropsTheTheme(t *testing.T) {
 	press(m, "p")
 	if d.Theme == nil {
 		t.Error("toggling pixels dropped the theme")
+	}
+}
+
+// apart is the angle in degrees from one color's hue to another's, from 0 to 360.
+func apart(from, to color) float64 {
+	_, _, a := oklch(from)
+	_, _, b := oklch(to)
+	return math.Mod((b-a)*180/math.Pi+720, 360)
+}
+
+func TestPointsTurnTheHues(t *testing.T) {
+	const seed = 0x5a8f3c
+	for points, turned := range map[int]map[string]float64{
+		0: {},
+		1: {},
+		2: {"accent": 180, "highlight": 180},
+		3: {"accent": 120, "highlight": 240, "selection": 240},
+	} {
+		r, err := resolve(&deck.Theme{Accent: "#5a8f3c", Points: points})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range Roles {
+			off := math.Abs(apart(seed, r[name]) - turned[name])
+			if min(off, 360-off) > 5 {
+				t.Errorf("%d points: %s is %.0f degrees from the seed, not %.0f", points, name, apart(seed, r[name]), turned[name])
+			}
+		}
+	}
+}
+
+func TestPaletteWinsOverPoints(t *testing.T) {
+	given := map[string]string{"accent": "#000001", "highlight": "#000002", "selection": "#000003"}
+	for _, points := range []int{2, 3} {
+		r, err := resolve(&deck.Theme{Accent: "#5a8f3c", Palette: given, Points: points})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r["accent"] != 1 || r["highlight"] != 2 || r["selection"] != 3 {
+			t.Errorf("%d points changed the given colors: %v", points, r)
+		}
 	}
 }

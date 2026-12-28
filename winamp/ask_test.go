@@ -18,14 +18,14 @@ func TestThemeIsSavedAndReset(t *testing.T) {
 	h, _ := testHost(t)
 	engine := deck.Engine{Set: func(float64, float64, audio.Equalizer) {}}
 	h.deck = deck.New(t.Context(), engine, file)
-	h.script(t, `{"block":"a","view":"main"}`, `{"block":"a","theme":"{\"accent\":\"#008080\"}"}`)
+	h.script(t, `{"block":"a","view":"main"}`, `{"block":"a","theme":"{\"accent\":\"#008080\",\"points\":3}"}`)
 
 	saved, err := deck.Peek(file)
-	if err != nil || saved.Theme == nil || saved.Theme.Accent != "#008080" {
+	if err != nil || saved.Theme == nil || saved.Theme.Accent != "#008080" || saved.Theme.Points != 3 {
 		t.Fatalf("saved %v, %v", saved, err)
 	}
 	restored := deck.New(t.Context(), engine, file)
-	if restored.Theme == nil || restored.Theme.Accent != "#008080" {
+	if restored.Theme == nil || restored.Theme.Accent != "#008080" || restored.Theme.Points != 3 {
 		t.Errorf("restored %v", restored.Theme)
 	}
 

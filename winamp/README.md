@@ -41,10 +41,11 @@ For some music to try it with, [The WIRED CD](https://archive.org/details/The_WI
 
 ## Colors
 
-The `theme` method colors every block, over a skin's colors (its pixels still show). Give it one color to derive the rest from, or colors by name (`background`, `panel`, `screen`, `selection`, `text`, `dim`, `accent`, `highlight`), or nothing to go back:
+The `theme` method colors every block, over a skin's colors (its pixels still show). Give it one color to derive the rest from, or colors by name (`background`, `panel`, `screen`, `selection`, `text`, `dim`, `accent`, `highlight`), or nothing to go back. With `accent`, `points` picks the harmony: 1 (the default) keeps one hue, 2 gives the accent and highlight colors the opposite hue, and 3 spreads three hues 120 degrees apart:
 
 ```sh
 rex block call -b BLOCK theme '{"accent":"#008080"}'
+rex block call -b BLOCK theme '{"accent":"#5a8f3c","points":3}'
 rex block call -b BLOCK theme '{}'
 ```
 

@@ -25,17 +25,34 @@ func ParseTheme(data []byte) (*deck.Theme, error) {
 	if s := strings.TrimSpace(string(data)); s == "" || s == "[]" || s == "null" {
 		return nil, nil
 	}
-	var t deck.Theme
-	if err := json.Unmarshal(data, &t); err != nil {
+	// ! Points is read on its own, to tell a 0 that was sent from none at all.
+	var a struct {
+		deck.Theme
+		Points *int `json:"points"`
+	}
+	if err := json.Unmarshal(data, &a); err != nil {
 		return nil, fmt.Errorf("reading the theme: %w", err)
 	}
+	t := a.Theme
+	if a.Points != nil {
+		if t.Points = *a.Points; t.Points < 1 || t.Points > 3 {
+			return nil, badPoints(t.Points)
+		}
+	}
 	if t.Accent == "" && len(t.Palette) == 0 {
+		if a.Points != nil {
+			return nil, errors.New("points needs an accent or a palette to start from")
+		}
 		return nil, nil
 	}
 	if _, err := resolve(&t); err != nil {
 		return nil, err
 	}
 	return &t, nil
+}
+
+func badPoints(n int) error {
+	return fmt.Errorf("points is %d: it must be 1, 2 or 3", n)
 }
 
 func parseColor(s string) (color, error) {
@@ -47,7 +64,12 @@ func parseColor(s string) (color, error) {
 }
 
 // resolve gives every role a color: the palette's own as they are, and the rest derived from a seed.
+// With 2 points accent and highlight take the seed's opposite hue. With 3, accent is a third of the
+// way around from the seed, and highlight and selection are two thirds.
 func resolve(t *deck.Theme) (map[string]color, error) {
+	if t.Points < 0 || t.Points > 3 {
+		return nil, badPoints(t.Points)
+	}
 	given := map[string]color{}
 	for name, hex := range t.Palette {
 		if !slices.Contains(Roles, name) {
@@ -78,6 +100,13 @@ func resolve(t *deck.Theme) (map[string]color, error) {
 		}
 	}
 	l, chroma, hue := oklch(seed)
+	accentHue, highlightHue, selectionHue := hue, hue, hue
+	switch t.Points {
+	case 2:
+		accentHue, highlightHue = hue+math.Pi, hue+math.Pi
+	case 3:
+		accentHue, highlightHue, selectionHue = hue+2*math.Pi/3, hue+4*math.Pi/3, hue+4*math.Pi/3
+	}
 
 	out := map[string]color{}
 	role := func(name string, derive func() color) color {
@@ -95,12 +124,12 @@ func resolve(t *deck.Theme) (map[string]color, error) {
 		up = -1
 	}
 	base, _, _ := oklch(bg)
-	surface := func(name string, step, most float64) color {
+	surface := func(name string, step, most, hue float64) color {
 		return role(name, func() color { return fromOKLCH(base+up*step, min(chroma*0.5, most), hue) })
 	}
-	screen := surface("screen", -0.08, 0.04)
-	panel := surface("panel", 0.09, 0.06)
-	surface("selection", 0.16, 0.1)
+	screen := surface("screen", -0.08, 0.04, hue)
+	panel := surface("panel", 0.09, 0.06, hue)
+	surface("selection", 0.16, 0.1, selectionHue)
 	far := func(dark, light float64) float64 {
 		if up > 0 {
 			return dark
@@ -113,9 +142,9 @@ func resolve(t *deck.Theme) (map[string]color, error) {
 	role("dim", func() color {
 		return readable(far(0.66, 0.5), min(chroma*0.3, 0.05), hue, forGraphic, bg, screen)
 	})
-	role("accent", func() color { return readable(l, chroma, hue, forText, bg, screen, panel) })
+	role("accent", func() color { return readable(l, chroma, accentHue, forText, bg, screen, panel) })
 	role("highlight", func() color {
-		return readable(far(0.96, 0.18), min(chroma*0.5, 0.07), hue, forText, bg, screen, panel)
+		return readable(far(0.96, 0.18), min(chroma*0.5, 0.07), highlightHue, forText, bg, screen, panel)
 	})
 	return out, nil
 }

@@ -428,8 +428,10 @@ local function winamp(view, title, description)
     description = "Sets the colors of every Winamp block, over a skin's colors, and saves them. "
       .. "accent is a #rrggbb color to derive the whole theme from. palette sets colors by name: "
       .. "background, panel, screen, selection, text, dim, accent, highlight; the others are derived. "
+      .. "points is 1, 2 or 3 hues: 1 (the default) derives every color from accent's hue, 2 gives accent "
+      .. "and highlight the opposite hue, 3 gives accent a second hue and highlight and selection a third. "
       .. "No arguments goes back to the skin's colors, or the default ones. Returns the colors shown.",
-    args = { accent = "string?", palette = "object?" },
+    args = { accent = "string?", palette = "object?", points = "number?" },
     run = function(self, given)
       local answer = ask("theme", given or {})
       revive()

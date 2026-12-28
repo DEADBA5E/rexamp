@@ -45,6 +45,7 @@ For a mood or description, list the skins and pick by name. Say which one you pi
 ```sh
 rex block call -b B theme '{"accent":"#008080"}'           # a whole theme from one color
 rex block call -b B theme '{"palette":{"background":"#101014","accent":"#ff8800"}}'
+rex block call -b B theme '{"accent":"#5a8f3c","points":2}' # 1 (default) one hue, 2 opposite accents, 3 triadic
 rex block call -b B theme '{}'                             # back to the skin's colors, or the default
 ```
 
