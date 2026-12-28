@@ -32,21 +32,20 @@ local function detach(block)
     rex.log("warn", "winamp: moving the tab needs exactly one Rex app, found " .. #apps)
     return
   end
-  -- ! Both actions work on the focused tab and window, which the click on A has just focused. A torn-off
-  -- ! tab goes back to its own window when the window it was torn into closes.
-  -- ! block.state outlives a restart of the plugin, so a torn-off tab is still known after a reload.
-  local torn = block.state.torn
-  local _, problem = rex.call("client.perform", {
-    client_id = apps[1],
-    action = torn and "client.window.close" or "client.tab.move_to_new_window",
-    session_id = session_of(block),
-    block_id = block.id,
-  })
-  if problem then
-    rex.log("warn", "winamp: moving the tab: " .. tostring(problem))
-    return
+  -- ! Both actions work on the focused tab and window, which the click on A has just focused. Rex refuses
+  -- ! to tear off a tab that is already alone in its window; closing that window sends the tab back home.
+  local function perform(action)
+    local _, problem = rex.call("client.perform", {
+      client_id = apps[1],
+      action = action,
+      session_id = session_of(block),
+      block_id = block.id,
+    })
+    return problem
   end
-  block.state.torn = not torn and { block.cache.width, block.cache.height } or nil
+  local problem = perform("client.tab.move_to_new_window")
+  if problem and tostring(problem):find("not_supported", 1, true) then problem = perform("client.window.close") end
+  if problem then rex.log("warn", "winamp: moving the tab: " .. tostring(problem)) end
 end
 
 local function receive(line)
@@ -143,9 +142,6 @@ end
 local function draw(self, frame)
   if frame.width ~= self.cache.width or frame.height ~= self.cache.height then
     self.cache.width, self.cache.height = frame.width, frame.height
-    -- ! Back at the size it had before it was torn off, the tab is home again, however its window closed.
-    local torn = self.state.torn
-    if torn and torn[1] == frame.width and torn[2] == frame.height then self.state.torn = nil end
     send(self, { size = { frame.width, frame.height } })
   end
   if self.cache.error then
