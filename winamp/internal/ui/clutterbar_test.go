@@ -152,3 +152,39 @@ func TestClutterbarFollowsTheSkin(t *testing.T) {
 		}
 	}
 }
+
+// The clutterbar's letters work from the keyboard: shifted always, and o and a alone.
+func TestClutterbarKeys(t *testing.T) {
+	d := testDeck(t, "one")
+	m := view(t, "main", d, 80, 12).(*Main)
+	for _, key := range []string{"o", "shift+o"} {
+		press(m, key)
+		if m.panel != panelHelp {
+			t.Errorf("%s did not open the help", key)
+		}
+		press(m, "escape")
+	}
+	press(m, "shift+i")
+	if m.panel != panelInfo {
+		t.Error("shift+i did not open the track info")
+	}
+	for _, key := range []string{"a", "shift+a"} {
+		press(m, key)
+		if !m.Detach() {
+			t.Errorf("%s did not ask for a window of its own", key)
+		}
+	}
+	before := m.display
+	press(m, "shift+v")
+	if m.display == before {
+		t.Error("shift+v did not change the visualizer")
+	}
+	press(m, "shift+d")
+	if d.Message == "" {
+		t.Error("shift+d without a skin did not ask for one")
+	}
+	press(m, "i")
+	if m.panel != panelInfo {
+		t.Error("plain i changed the panel")
+	}
+}

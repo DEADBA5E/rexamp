@@ -24,6 +24,7 @@ var help = [][2]string{
 	{"↑ ↓", "volume"},
 	{"t d", "time left, visualizer"},
 	{"k K i", "next skin, no skin, pixels"},
+	{"O A I D V", "help, window, info, pixels, vis (with shift; o a alone)"},
 	{"esc", "close"},
 }
 

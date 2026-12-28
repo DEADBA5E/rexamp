@@ -355,6 +355,17 @@ func (m *Main) Handle(e Event) {
 		m.remains = !m.remains
 	case "escape":
 		m.panel = ""
+	// ! The clutterbar's letters, shifted; o and a also work alone, being free in this window.
+	case "o", "shift+o":
+		m.clutterPress('O')
+	case "a", "shift+a":
+		m.clutterPress('A')
+	case "shift+i":
+		m.clutterPress('I')
+	case "shift+d":
+		m.clutterPress('D')
+	case "shift+v":
+		m.clutterPress('V')
 	default:
 		m.common(e.Key)
 	}
