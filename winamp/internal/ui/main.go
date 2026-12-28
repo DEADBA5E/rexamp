@@ -172,9 +172,9 @@ func (m *Main) Frame() Frame {
 	rows.put(l.title.x, l.title.y, m.marquee(l.title.w), c.marquee)
 	m.drawInfo(rows, l.info)
 	rows.put(l.volume.x-4, l.volume.y, "VOL", c.main.label)
-	rows.slider(l.volume, float64(d.Volume)/100, c.volume(float64(d.Volume)/100), c.knob)
+	rows.slider(l.volume, float64(d.Volume)/100, c.volume.at(float64(d.Volume)/100), c.knob)
 	rows.put(l.balance.x-4, l.balance.y, "BAL", c.main.label)
-	rows.slider(l.balance, float64(d.Balance+100)/200, c.balance(math.Abs(float64(d.Balance))/100), c.knob)
+	rows.slider(l.balance, float64(d.Balance+100)/200, c.balance.at(math.Abs(float64(d.Balance))/100), c.knob)
 
 	at := 0.0
 	if length := d.Length(); length > 0 && d.State() != deck.Stopped {
@@ -331,7 +331,7 @@ func (m *Main) drawSpectrum(rows Frame, r rect) {
 	for x := range r.w {
 		top := int(m.analyzer.bars[x]*float64(high) + 0.5)
 		for y := range top {
-			rows.dot(r.x+x, r.y*2+high-1-y, c.bars(float64(y)/float64(max(1, high-1))))
+			rows.dot(r.x+x, r.y*2+high-1-y, c.bars.at(float64(y)/float64(max(1, high-1))))
 		}
 		if peak := int(m.analyzer.peaks[x]*float64(high) + 0.5); peak > top && peak <= high {
 			rows.dot(r.x+x, r.y*2+high-peak, c.peak)

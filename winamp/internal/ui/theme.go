@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"rexwinamp/internal/deck"
+	"rexwinamp/internal/skin"
 )
 
 // Roles are the named colors of a theme.
@@ -144,61 +145,11 @@ func readable(l, chroma, hue, ratio float64, on ...color) color {
 	return black
 }
 
-func linear(v float64) float64 {
-	if v <= 0.04045 {
-		return v / 12.92
-	}
-	return math.Pow((v+0.055)/1.055, 2.4)
-}
-
-func encoded(v float64) float64 {
-	if v <= 0.0031308 {
-		return v * 12.92
-	}
-	return 1.055*math.Pow(v, 1/2.4) - 0.055
-}
-
 // oklch is the lightness, chroma and hue (in radians) of a color in the OKLCH space.
-func oklch(c color) (l, chroma, hue float64) {
-	v := c.rgba()
-	r, g, b := linear(float64(v.R)/255), linear(float64(v.G)/255), linear(float64(v.B)/255)
-	x := math.Cbrt(0.4122214708*r + 0.5363325363*g + 0.0514459929*b)
-	y := math.Cbrt(0.2119034982*r + 0.6806995451*g + 0.1073969566*b)
-	z := math.Cbrt(0.0883024619*r + 0.2817188376*g + 0.6299787005*b)
-	l = 0.2104542553*x + 0.7936177850*y - 0.0040720468*z
-	a := 1.9779984951*x - 2.4285922050*y + 0.4505937099*z
-	bb := 0.0259040371*x + 0.7827717662*y - 0.8086757660*z
-	return l, math.Hypot(a, bb), math.Atan2(bb, a)
-}
+func oklch(c color) (l, chroma, hue float64) { return skin.OKLCH(c.rgba()) }
 
 // fromOKLCH gives up chroma, not lightness or hue, for a color that sRGB can't show.
-func fromOKLCH(l, chroma, hue float64) color {
-	l = min(max(l, 0), 1)
-	at := func(chroma float64) (color, bool) {
-		a, b := chroma*math.Cos(hue), chroma*math.Sin(hue)
-		cube := func(v float64) float64 { return v * v * v }
-		x := cube(l + 0.3963377774*a + 0.2158037573*b)
-		y := cube(l - 0.1055613458*a - 0.0638541728*b)
-		z := cube(l - 0.0894841775*a - 1.2914855480*b)
-		fits := true
-		var out int32
-		for _, v := range []float64{
-			4.0767416621*x - 3.3077115913*y + 0.2309699292*z,
-			-1.2684380046*x + 2.6097574011*y - 0.3413193965*z,
-			-0.0041960863*x - 0.7034186147*y + 1.7076147010*z,
-		} {
-			fits = fits && v > -0.001 && v < 1.001
-			out = out<<8 | int32(math.Round(encoded(min(max(v, 0), 1))*255))
-		}
-		return color(out), fits
-	}
-	c, fits := at(chroma)
-	for !fits && chroma > 0.002 {
-		chroma *= 0.95
-		c, fits = at(chroma)
-	}
-	return c
-}
+func fromOKLCH(l, chroma, hue float64) color { return rgba(skin.FromOKLCH(l, chroma, hue)) }
 
 // painted is the palette of a theme's roles.
 func painted(r map[string]color) *palette {
@@ -223,19 +174,19 @@ func painted(r map[string]color) *palette {
 		}
 	}
 	list, current := legible(text, screen, forText), legible(accent, screen, forText)
-	return &palette{
+	return secure(&palette{
 		main: window, eq: window, pl: window,
 		screen: screen, sign: current, digits: current, marquee: current, marqueeBg: screen,
 		on: legible(accent, bg, forText), off: legible(panel, bg, 1.3),
 		groove: legible(selection, screen, 1.5), grooveBg: screen, knob: legible(text, bg, forGraphic),
-		volume: heat(bg), balance: heat(bg), bars: heat(screen),
+		volume: toRamp(heat(bg)), balance: toRamp(heat(bg)), bars: toRamp(heat(screen)),
 		peak: legible(highlight, screen, forGraphic), scope: current,
-		band: heat(screen), curve: heat(screen), bandOff: legible(dim, screen, 1.3), empty: screen, curveBg: screen,
+		band: toRamp(heat(screen)), curve: toRamp(heat(screen)), bandOff: legible(dim, screen, 1.3), empty: screen, curveBg: screen,
 		gain: legible(accent, bg, forText),
 		list: list, current: current, listBg: screen,
 		selected: selection, selList: legible(list, selection, forText), selCur: legible(highlight, selection, forText),
 		hint: legible(dim, screen, forGraphic), brand: legible(accent, bg, forText), warn: legible(orange, bg, forText),
-	}
+	})
 }
 
 // Resolved is every role's color in hex, as the blocks show it: from the theme, or

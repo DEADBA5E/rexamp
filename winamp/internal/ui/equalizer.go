@@ -84,7 +84,7 @@ func (q *Equalizer) drawSlider(rows Frame, r rect, i int) {
 	p := q.colors()
 	gain := q.deck.Band(i - 1)
 	at := (gain + audio.MaxGain) / (2 * audio.MaxGain)
-	hue := p.band(at)
+	hue := p.band.at(at)
 	if !q.deck.EQ.On {
 		hue = p.bandOff
 	}
@@ -125,7 +125,7 @@ func (q *Equalizer) drawCurve(rows Frame, r rect) {
 		if last < 0 {
 			last = y
 		}
-		hue := p.curve((gain + audio.MaxGain) / (2 * audio.MaxGain))
+		hue := p.curve.at((gain + audio.MaxGain) / (2 * audio.MaxGain))
 		if !q.deck.EQ.On {
 			hue = p.eq.label
 		}

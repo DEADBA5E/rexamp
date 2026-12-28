@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -34,18 +35,18 @@ func TestThemeSamplesTheSkin(t *testing.T) {
 		"text":        {p.marquee, skintest.TextInk},
 		"groove":      {p.grooveBg, skintest.Groove},
 		"equalizer":   {p.eq.bg, skintest.EQWindow},
-		"top of bars": {p.bars(1), 0xff0000},
+		"top of bars": {p.bars.at(1), 0xff0000},
 		"playlist":    {p.list, 0x00ff00},
 		"selected":    {p.selected, 0x0000c6},
 		"stereo":      {p.on, skintest.Lit},
 		"play sign":   {p.sign, skintest.PlayColor},
-		"loud volume": {p.volume(1), color(skintest.BarColor(27))},
+		"loud volume": {p.volume.at(1), color(skintest.BarColor(27))},
 	} {
 		if c[0] != c[1] {
 			t.Errorf("%s is %06x, want %06x", name, int32(c[0]), int32(c[1]))
 		}
 	}
-	if p.digits == builtin.digits || p.band(1) == builtin.band(1) || p.volume(0) == p.volume(1) {
+	if p.digits == builtin.digits || p.band.at(1) == builtin.band.at(1) || p.volume.at(0) == p.volume.at(1) {
 		t.Error("the digits, equalizer or volume kept the built-in colors")
 	}
 }
@@ -74,8 +75,9 @@ func TestThemeKeepsTextLegible(t *testing.T) {
 			t.Errorf("%s has a contrast of %.2f", name, r)
 		}
 	}
-	if h, _, _ := hsl(p.marquee); h < 0.6 || h > 0.7 {
-		t.Errorf("the title lost its blue: hue %.2f", h)
+	_, _, want := oklch(0x0a0a14)
+	if _, _, h := oklch(p.marquee); math.Abs(h-want) > 0.2 {
+		t.Errorf("the title lost its blue: hue %.2f, want %.2f", h, want)
 	}
 }
 
@@ -102,7 +104,7 @@ func TestThemeFallsBack(t *testing.T) {
 	if p.main.bg != skintest.Window {
 		t.Errorf("window %06x", int32(p.main.bg))
 	}
-	if p.main.face != builtin.main.face || p.eq.bg != builtin.eq.bg || p.digits != builtin.digits {
+	if p.main.titleBg != builtin.main.titleBg || p.eq.bg != builtin.eq.bg || p.digits != builtin.digits {
 		t.Error("missing bitmaps did not fall back to the built-in colors")
 	}
 }
