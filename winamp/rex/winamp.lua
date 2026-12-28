@@ -36,9 +36,22 @@ function run(argv) {
       const w = found[0]
       if (argv[1] === "read") return JSON.stringify(w.size().concat(w.position()))
       const screen = $.NSScreen.mainScreen.visibleFrame.size.height
-      w.size = [Number(argv[2]), Math.min(Number(argv[3]), screen)]
-      if (argv.length > 5) w.position = [Number(argv[4]), Math.max(0, Number(argv[5]))]
-      return "shaped"
+      const size = [Number(argv[2]), Math.min(Number(argv[3]), screen)]
+      const place = argv.length > 5 ? [Number(argv[4]), Math.max(0, Number(argv[5]))] : null
+      // ! Rex lays out a new window after it appears, so the frame is set until it holds twice in a row.
+      let held = 0
+      for (let j = 0; j < 30 && held < 2; j++) {
+        const now = w.size()
+        if (Math.abs(now[0] - size[0]) < 2 && Math.abs(now[1] - size[1]) < 2) {
+          held++
+        } else {
+          held = 0
+          w.size = size
+          if (place) w.position = place
+        }
+        delay(0.2)
+      }
+      return held >= 2 ? "shaped " + size : "did not hold " + w.size()
     }
     delay(0.1)
   }
@@ -59,14 +72,12 @@ local function label(block)
 end
 
 local function osa(args, done)
-  local out = ""
   local argv = { "osascript", "-l", "JavaScript", "-e", frame_script }
   for _, a in ipairs(args) do argv[#argv + 1] = tostring(a) end
   rex.exec.start(argv, {
     env = { PATH = rex.exec.login_path() },
-    stdout = function(chunk) out = out .. chunk end,
+    stdout = function(chunk) if done then done(chunk) end end,
     stderr = function(chunk) rex.log("info", "winamp: window: " .. chunk) end,
-    exit = function() if done then done(out) end end,
   })
 end
 
