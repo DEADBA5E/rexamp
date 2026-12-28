@@ -235,12 +235,15 @@ func (m *Main) compose(s *skin.Skin) *image.RGBA {
 	}
 	blit(canvas, s, knob, skin.Balance.Min.Add(image.Pt(step(balance, skin.Balance.Dx()-14), 1)))
 
-	eq := skin.EQButton
-	if d.EQ.On {
+	eq, pl := skin.EQButton, skin.PLButton
+	if m.panes.Equalizer {
 		eq = skin.EQButtonOn
 	}
+	if m.panes.Playlist {
+		pl = skin.PLButtonOn
+	}
 	blit(canvas, s, eq, skin.AtEQButton)
-	blit(canvas, s, skin.PLButtonOn, skin.AtPLButton)
+	blit(canvas, s, pl, skin.AtPLButton)
 
 	blit(canvas, s, skin.PositionBar, skin.Position.Min)
 	if length := d.Length(); length > 0 && d.State() != deck.Stopped {
@@ -379,6 +382,8 @@ func part(x, y float64) string {
 		return "balance"
 	case in(skin.AtEQButton, skin.EQButton.Size()):
 		return "eq"
+	case in(skin.AtPLButton, skin.PLButton.Size()):
+		return "pl"
 	case in(skin.AtDigits[0].Sub(image.Pt(12, 0)), image.Pt(63, 13)):
 		return "time"
 	case in(skin.Vis.Min, skin.Vis.Size()):

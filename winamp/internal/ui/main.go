@@ -36,12 +36,32 @@ type Main struct {
 	hover byte
 	// ! armed is set while a press that began on a clutterbar letter is held.
 	armed bool
+	// ! panes is which of the other windows show in the tab, as the plugin reports it.
+	panes Panes
+	// ! toggle is the pane whose EQ or PL button was clicked, to show or hide, or "".
+	toggle string
+}
+
+// Panes is which of Winamp's other windows show beside the main one, as Rex panes of its tab.
+type Panes struct {
+	Equalizer bool `json:"equalizer"`
+	Playlist  bool `json:"playlist"`
+}
+
+// SetPanes lights the EQ and PL buttons by which panes show.
+func (m *Main) SetPanes(p Panes) { m.panes = p }
+
+// Toggled reports, once, the pane a click on EQ or PL asked to show or hide: "equalizer", "playlist" or "".
+func (m *Main) Toggled() string {
+	pane := m.toggle
+	m.toggle = ""
+	return pane
 }
 
 type mainLayout struct {
-	lcd, time, vis, title, info, volume, balance, eq, seek rect
-	buttons                                                []rect
-	shuffle, repeat                                        rect
+	lcd, time, vis, title, info, volume, balance, seek rect
+	buttons                                            []rect
+	shuffle, repeat, eq, pl                            rect
 }
 
 var transport = []struct{ label, key string }{{"⏮", "z"}, {"▶", "x"}, {"⏸", "c"}, {"⏹", "v"}, {"⏭", "b"}}
@@ -83,6 +103,8 @@ func (m *Main) layout() mainLayout {
 	x = 1 + len(transport)*6 + 1
 	l.shuffle = rect{x, bottom, 9, 1}
 	l.repeat = rect{x + 10, bottom, 8, 1}
+	l.eq = rect{x + 19, bottom, 4, 1}
+	l.pl = rect{x + 24, bottom, 4, 1}
 	return l
 }
 
@@ -165,9 +187,11 @@ func (m *Main) Frame() Frame {
 	}
 	rows.button(c.main, l.shuffle, "SHUFFLE", d.Shuffle)
 	rows.button(c.main, l.repeat, "REPEAT", d.Repeat)
-	if x := l.repeat.x + l.repeat.w + 2; m.width-x > 10 {
+	rows.button(c.main, l.eq, "EQ", m.panes.Equalizer)
+	rows.button(c.main, l.pl, "PL", m.panes.Playlist)
+	if x := l.pl.x + l.pl.w + 2; m.width-x > 10 {
 		brand := "⚡ rexamp"
-		rows.put(m.width-1-utf8.RuneCountInString(brand)-1, l.repeat.y+l.repeat.h/2, brand, c.brand)
+		rows.put(m.width-1-utf8.RuneCountInString(brand)-1, l.pl.y+l.pl.h/2, brand, c.brand)
 	}
 	if m.panel != "" {
 		rows.fill(rect{0, 1, m.width, m.height - 1}, c.screen)
@@ -428,6 +452,10 @@ func (m *Main) mouse(e Event) {
 			d.ToggleShuffle()
 		case l.repeat.has(e.X, e.Y):
 			d.ToggleRepeat()
+		case l.eq.has(e.X, e.Y):
+			m.toggle = "equalizer"
+		case l.pl.has(e.X, e.Y):
+			m.toggle = "playlist"
 		}
 		for i, b := range l.buttons {
 			if b.has(e.X, e.Y) {
@@ -468,7 +496,9 @@ func (m *Main) pixelMouse(e Event) {
 		case "repeat":
 			d.ToggleRepeat()
 		case "eq":
-			d.ToggleEQ()
+			m.toggle = "equalizer"
+		case "pl":
+			m.toggle = "playlist"
 		default:
 			if key, ok := strings.CutPrefix(p, "button:"); ok {
 				m.held = key

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -82,5 +83,27 @@ func TestWindowOpensThePathOnce(t *testing.T) {
 	}
 	if strings.Count(string(data), "/music/a.mp3") != 1 {
 		t.Error("more than one block opens the path")
+	}
+}
+
+func TestPaneButtonsTalkToThePlugin(t *testing.T) {
+	h, sent := testHost(t)
+	h.script(t, `{"block":"m","view":"main"}`, `{"block":"m","size":[80,12]}`)
+	main := h.blocks["m"].view.(*ui.Main)
+	h.script(t, `{"block":"m","panes":{"equalizer":true,"playlist":false}}`)
+	if !strings.Contains(main.Frame().Text(), "EQ") {
+		t.Fatal("no EQ button")
+	}
+	bottom := strings.Split(main.Frame().Text(), "\n")[11]
+	x := len([]rune(bottom[:strings.Index(bottom, "EQ")]))
+	h.script(t, `{"block":"m","mouse":"press","x":`+strconv.Itoa(x)+`,"y":11}`, `{"block":"m","mouse":"release","x":`+strconv.Itoa(x)+`,"y":11}`)
+	var asked []string
+	for _, u := range sent["m"] {
+		if u.Pane != "" {
+			asked = append(asked, u.Pane)
+		}
+	}
+	if len(asked) != 1 || asked[0] != "equalizer" {
+		t.Errorf("the plugin was asked for %v", asked)
 	}
 }

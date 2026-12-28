@@ -229,6 +229,9 @@ func Classic() map[string][]byte {
 	shufrep.Fill(32, 34, 40, 6, Lit)
 	shufrep.Fill(4, 4, 20, 6, Unlit)
 	shufrep.Fill(32, 4, 40, 6, Unlit)
+	// ! EQ and PL, off on the row at 61 and on below it.
+	shufrep.Fill(4, 64, 40, 6, Unlit)
+	shufrep.Fill(4, 76, 40, 6, Lit)
 	put("shufrep.bmp", shufrep)
 
 	eq := NewCanvas(275, 315, EQWindow)

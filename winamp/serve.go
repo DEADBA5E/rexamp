@@ -45,6 +45,8 @@ type message struct {
 	Pixels *bool    `json:"pixels"`
 	// Theme is the arguments of the theme method, as JSON.
 	Theme *string `json:"theme"`
+	// ! Panes is which of the main block's other windows show in its tab.
+	Panes *ui.Panes `json:"panes"`
 }
 
 type status struct {
@@ -63,6 +65,8 @@ type update struct {
 	Status *status            `json:"status,omitempty"`
 	// ! Detach asks for the block's tab to move to a window of its own.
 	Detach bool `json:"detach,omitempty"`
+	// ! Pane asks for the equalizer or playlist pane of the block's tab to show or hide.
+	Pane string `json:"pane,omitempty"`
 }
 
 type block struct {
@@ -103,6 +107,9 @@ func (h *host) receive(m message) {
 	}
 	if len(m.Size) == 2 {
 		b.view.Resize(m.Size[0], m.Size[1])
+	}
+	if v, ok := b.view.(interface{ SetPanes(ui.Panes) }); ok && m.Panes != nil {
+		v.SetPanes(*m.Panes)
 	}
 	if m.Key != "" || m.Mouse != "" {
 		b.view.Handle(ui.Event{Key: m.Key, Mouse: m.Mouse, X: m.X, Y: m.Y})
@@ -202,11 +209,14 @@ func (h *host) paint(b *block) error {
 	if v, ok := b.view.(interface{ Detach() bool }); ok {
 		out.Detach = v.Detach()
 	}
+	if v, ok := b.view.(interface{ Toggled() string }); ok {
+		out.Pane = v.Toggled()
+	}
 	if now := h.status(); now != b.status {
 		b.status = now
 		out.Status = &now
 	}
-	if out.Rows == nil && out.Status == nil && out.Height == 0 && !out.Detach {
+	if out.Rows == nil && out.Status == nil && out.Height == 0 && !out.Detach && out.Pane == "" {
 		return nil
 	}
 	return h.send(out)

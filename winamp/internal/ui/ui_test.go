@@ -294,3 +294,42 @@ func TestPlaylistScrollbarDrags(t *testing.T) {
 		t.Error("the thumb followed the mouse after release")
 	}
 }
+
+func TestPaneButtons(t *testing.T) {
+	d := testDeck(t, "one")
+	m := view(t, "main", d, 80, 12).(*Main)
+	l, c := m.layout(), m.colors()
+	if l.eq.x <= l.repeat.x+l.repeat.w || l.pl.x <= l.eq.x+l.eq.w || l.pl.x+l.pl.w > 80 || l.eq.y != l.repeat.y {
+		t.Fatalf("EQ at %+v and PL at %+v, after REPEAT at %+v", l.eq, l.pl, l.repeat)
+	}
+	text := m.Frame().Text()
+	if !strings.Contains(text, "EQ") || !strings.Contains(text, "PL") {
+		t.Errorf("no EQ and PL buttons: %q", text)
+	}
+	lit := func(r rect) bool { return m.Frame()[r.y][r.x].bg == c.main.pushed }
+	if lit(l.eq) || lit(l.pl) {
+		t.Error("a button is lit before the plugin says a pane shows")
+	}
+	m.SetPanes(Panes{Playlist: true})
+	if lit(l.eq) || !lit(l.pl) {
+		t.Errorf("with the playlist shown, EQ lit %v and PL lit %v", lit(l.eq), lit(l.pl))
+	}
+	click := func(r rect) {
+		m.Handle(Event{Mouse: "press", X: r.x + 1, Y: r.y})
+		m.Handle(Event{Mouse: "release", X: r.x + 1, Y: r.y})
+	}
+	click(l.eq)
+	if got := m.Toggled(); got != "equalizer" || m.Toggled() != "" {
+		t.Errorf("EQ asked for %q, or asked twice", got)
+	}
+	if d.EQ.On {
+		t.Error("EQ switched the equalizer on")
+	}
+	click(l.pl)
+	if got := m.Toggled(); got != "playlist" {
+		t.Errorf("PL asked for %q", got)
+	}
+	if !lit(l.pl) {
+		t.Error("a click changed the light before the plugin answered")
+	}
+}

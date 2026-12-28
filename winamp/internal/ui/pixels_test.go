@@ -170,3 +170,28 @@ func TestPlacementStretches(t *testing.T) {
 		}
 	}
 }
+
+func TestPixelPaneButtons(t *testing.T) {
+	m, d := pixelMain(t)
+	light := func(at image.Point) color {
+		return rgba(m.compose(m.looks.skin).RGBAAt(at.X+8, at.Y+6))
+	}
+	if light(skin.AtEQButton) != skintest.Unlit || light(skin.AtPLButton) != skintest.Unlit {
+		t.Error("EQ or PL is lit with no panes shown")
+	}
+	m.SetPanes(Panes{Equalizer: true})
+	if light(skin.AtEQButton) != skintest.Lit || light(skin.AtPLButton) != skintest.Unlit {
+		t.Error("with the equalizer shown, the buttons do not match")
+	}
+	click := func(at image.Point) string {
+		m.Handle(Event{Mouse: "press", X: at.X + 8, Y: (at.Y + 6) / 2})
+		m.Handle(Event{Mouse: "release", X: at.X + 8, Y: (at.Y + 6) / 2})
+		return m.Toggled()
+	}
+	if got := click(skin.AtEQButton); got != "equalizer" || d.EQ.On {
+		t.Errorf("EQ asked for %q, equalizer on %v", got, d.EQ.On)
+	}
+	if got := click(skin.AtPLButton); got != "playlist" {
+		t.Errorf("PL asked for %q", got)
+	}
+}

@@ -27,11 +27,12 @@ Play starts the track again if it is already playing.
 | Drag VOL or BAL | Volume, balance |
 | Click O, I | Key help, track info. Click again or press Escape to close |
 | Click A | Move the player's tab to a window of its own |
+| Click EQ, PL | Show or hide the equalizer, the playlist, in the same tab. Each is lit while it shows |
 | Click D, V | The skin's own pixels, the next visualizer |
 
 The letters are Winamp's clutterbar, left of the clock. A narrow window leaves it out.
 
-With the skin's pixels shown, its own buttons and sliders take the clicks, and its EQ button turns the equalizer on or off.
+With the skin's pixels shown, its own buttons and sliders take the clicks, EQ and PL among them.
 
 ## Equalizer
 
