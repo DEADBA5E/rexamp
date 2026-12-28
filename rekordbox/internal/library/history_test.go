@@ -1,11 +1,14 @@
 package library
 
 import (
+	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
-	cdb "github.com/DEADBA5E/CDB"
+	cdb "github.com/DEADBA5E/CDB/v2"
 )
 
 func TestUndo(t *testing.T) {
@@ -165,4 +168,43 @@ func readPicks(t *testing.T, path string) map[string][]string {
 		}
 	}
 	return found
+}
+
+func TestNeedsMigration(t *testing.T) {
+	path := sample(t, "v2.0")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	located, err := Located(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	track, ok := located["/Contents/original.mp3"]
+	if !ok {
+		t.Fatalf("the sample's track isn't among %v", located)
+	}
+	tracks := []Entry{track}
+	for _, c := range []struct {
+		verb  string
+		write func() error
+	}{
+		{"star", func() error { return SetStarred(t.Context(), path, tracks, true) }},
+		{"add to Best", func() error { return SetBest(t.Context(), path, tracks, true) }},
+		{"archive", func() error { return SetArchived(t.Context(), path, tracks, true) }},
+		{"edit playlists", func() error { return SetPlaylist(t.Context(), path, "p", nil, []string{track.CatalogTrack}) }},
+		{"add playlists", func() error { _, err := NewPlaylist(t.Context(), path, "New"); return err }},
+		{"undo", func() error { _, err := Undo(t.Context(), path); return err }},
+	} {
+		err := c.write()
+		if want := "library is CDB 2.0: run cdb migrate to " + c.verb; err == nil || err.Error() != want || !errors.Is(err, cdb.ErrNeedsMigration) {
+			t.Errorf("%s: %v, want %q wrapping cdb.ErrNeedsMigration", c.verb, err, want)
+		}
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+		t.Errorf("the refused changes changed the library (err %v)", err)
+	}
+	if files, err := os.ReadDir(filepath.Dir(path)); err != nil || len(files) != 1 {
+		t.Errorf("the refused changes left files beside the library: %v (err %v)", files, err)
+	}
 }
