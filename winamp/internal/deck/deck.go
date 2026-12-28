@@ -531,8 +531,14 @@ func (d *Deck) SetSkin(file string, pixels bool) { d.Skin, d.Pixels, d.changed =
 // and a skin, the one chosen last decides the colors.
 func (d *Deck) ChooseSkin(file string) { d.Skin, d.Theme, d.changed = file, nil, true }
 
-// SetTheme chooses colors over the skin's, or nil for none.
-func (d *Deck) SetTheme(t *Theme) { d.Theme, d.changed = t, true }
+// SetTheme chooses colors over the skin's, or nil for none. A theme leaves the skin's own pixels, which
+// would hide its colors.
+func (d *Deck) SetTheme(t *Theme) {
+	d.Theme, d.changed = t, true
+	if t != nil {
+		d.Pixels = false
+	}
+}
 
 func (d *Deck) ToggleEQ() {
 	d.EQ.On = !d.EQ.On

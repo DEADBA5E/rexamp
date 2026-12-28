@@ -295,3 +295,17 @@ func TestSeekWhileStoppedThenPlay(t *testing.T) {
 		t.Errorf("play started at %v, playing %v", r.sound.at, r.sound.playing)
 	}
 }
+
+// A theme leaves the skin's own pixels, which would hide its colors; a reset leaves them as they are.
+func TestThemeLeavesPixels(t *testing.T) {
+	r := newRig(t, "", 0)
+	r.SetSkin("/skins/a.wsz", true)
+	r.SetTheme(nil)
+	if !r.Pixels {
+		t.Error("a reset left the pixels")
+	}
+	r.SetTheme(&Theme{Accent: "#008080"})
+	if r.Pixels {
+		t.Error("a theme kept the pixels")
+	}
+}
