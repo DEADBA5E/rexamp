@@ -21,38 +21,53 @@ local function session_of(block)
   end
 end
 
--- ! Rex can't size a window, so the torn-off one is shaped through macOS: Winamp's three windows
--- ! stacked, at the narrowest width Rex allows. The window is found by its title, which starts with
--- ! the tab's label, once it appears. It needs Accessibility access for Rex Server; without it this
--- ! does nothing.
-local shape_script = [[
-on run argv
-  set prefix to (item 1 of argv) & " - "
-  tell application "System Events" to tell (first process whose name is "Rex")
-    repeat 20 times
-      set found to (windows whose name starts with prefix)
-      if (count of found) > 0 then
-        set size of item 1 of found to {720, 1215}
-        return
-      end if
-      delay 0.1
-    end repeat
-  end tell
-end run
+-- ! Rex can't size a window, so the torn-off one is shaped through macOS, as JavaScript for
+-- ! Automation. The window is found by its title, which starts with the tab's label, once it appears.
+-- ! "read" returns its frame; "shape" gives it a size and, if known, a place, never taller than the
+-- ! screen. It needs Accessibility access for Rex Server; without it this does nothing.
+local frame_script = [[
+function run(argv) {
+  ObjC.import("AppKit")
+  const prefix = argv[0] + " - "
+  const rex = Application("System Events").processes.byName("Rex")
+  for (let i = 0; i < 30; i++) {
+    const found = rex.windows().filter((w) => w.name().startsWith(prefix))
+    if (found.length > 0) {
+      const w = found[0]
+      if (argv[1] === "read") return JSON.stringify(w.size().concat(w.position()))
+      const screen = $.NSScreen.mainScreen.visibleFrame.size.height
+      w.size = [Number(argv[2]), Math.min(Number(argv[3]), screen)]
+      if (argv.length > 5) w.position = [Number(argv[4]), Math.max(0, Number(argv[5]))]
+      return "shaped"
+    }
+    delay(0.1)
+  }
+  return "no window " + prefix
+}
 ]]
 
-local function shape(block)
+-- label is the label of the block's tab, which titles the window it is torn into.
+local function label(block)
   local view = rex.call("session.view", { session_id = session_of(block) }) or {}
   for _, window in ipairs(view.windows or {}) do
     for _, layer in ipairs(window.layers or {}) do
       for _, other in ipairs(layer.blocks or {}) do
-        if other.block_id == block.id then
-          rex.exec.start({ "osascript", "-e", shape_script, window.label }, { env = { PATH = rex.exec.login_path() } })
-          return
-        end
+        if other.block_id == block.id then return window.label end
       end
     end
   end
+end
+
+local function osa(args, done)
+  local out = ""
+  local argv = { "osascript", "-l", "JavaScript", "-e", frame_script }
+  for _, a in ipairs(args) do argv[#argv + 1] = tostring(a) end
+  rex.exec.start(argv, {
+    env = { PATH = rex.exec.login_path() },
+    stdout = function(chunk) out = out .. chunk end,
+    stderr = function(chunk) rex.log("info", "winamp: window: " .. chunk) end,
+    exit = function() if done then done(out) end end,
+  })
 end
 
 -- ! Moving a tab to a new window is an action of the Rex app, which the server asks it to do.
@@ -77,11 +92,19 @@ local function detach(block)
     })
     return problem
   end
+  local name = label(block)
   local problem = perform("client.tab.move_to_new_window")
   if problem and tostring(problem):find("not_supported", 1, true) then
+    -- ! The torn-off window's frame is kept before it closes, so the next one comes back the same.
+    local result = rex.exec({ "osascript", "-l", "JavaScript", "-e", frame_script, name, "read" })
+    local ok, frame = pcall(rex.json.decode, result and result.stdout or "")
+    if ok and type(frame) == "table" and #frame == 4 then block.state.window = frame end
     problem = perform("client.window.close")
-  elseif not problem then
-    shape(block)
+  elseif not problem and name then
+    local f = block.state.window or { 720, 1215 }
+    local args = { name, "shape", f[1], f[2] }
+    if f[3] and f[4] then args[5], args[6] = f[3], f[4] end
+    osa(args, function(out) rex.log("info", "winamp: window: " .. out) end)
   end
   if problem then rex.log("warn", "winamp: moving the tab: " .. tostring(problem)) end
 end
