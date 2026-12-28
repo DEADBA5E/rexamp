@@ -28,7 +28,7 @@ var help = [][2]string{
 	{"t f", "time left, visualizer"},
 	{"e E w", "equalizer on/off, next, previous preset"},
 	{", .", "balance left, right"},
-	{"k j K", "next skin, random skin, no skin"},
+	{"k j K T", "next skin, random skin, no skin, random theme"},
 	{"o a i d V", "help, window, info, pixels, vis (V needs shift)"},
 	{"esc", "close"},
 }

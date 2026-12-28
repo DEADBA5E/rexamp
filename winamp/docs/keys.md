@@ -12,6 +12,7 @@ These are Winamp's own keys, on the bottom row of the keyboard.
 | Left / Right | Back, forward 5 seconds (in the equalizer: choose a slider) |
 | k | Next skin in the skins folder |
 | w | Previous equalizer preset, in any window |
+| Shift+T | A random theme: a random color, 1 to 4 points |
 | j | A random skin (main and equalizer; in the playlist j jumps) |
 | Shift+K | No skin: the built-in look |
 | d, click D | The skin's own pixels in the main window, or only its colors |

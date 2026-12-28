@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"rexwinamp/internal/deck"
@@ -82,6 +83,10 @@ func (b *base) common(key string) bool {
 		b.looks.random(d, b.now())
 	case "w":
 		d.StepPreset(-1)
+	case "shift+t":
+		t := randomTheme()
+		d.SetTheme(t)
+		d.Message = fmt.Sprintf("THEME: %s, %d POINTS", strings.ToUpper(t.Accent), t.Points)
 	case "shift+k":
 		_ = b.looks.Choose(d, "", b.now())
 	case "d":

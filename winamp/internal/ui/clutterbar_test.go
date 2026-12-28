@@ -354,3 +354,28 @@ func TestRandomSkinAndPreviousPreset(t *testing.T) {
 		t.Errorf("w after two steps forward came to %q, want %q", d.Preset, next)
 	}
 }
+
+// T picks a random theme: 1 to 4 points, from a seed that is neither murky, washed out, gray nor neon.
+func TestRandomTheme(t *testing.T) {
+	d := testDeck(t, "one")
+	m := view(t, "main", d, 80, 12).(*Main)
+	points := map[int]bool{}
+	for range 200 {
+		press(m, "shift+t")
+		if d.Theme == nil || d.Theme.Points < 1 || d.Theme.Points > 4 {
+			t.Fatalf("theme %+v", d.Theme)
+		}
+		points[d.Theme.Points] = true
+		c, err := parseColor(d.Theme.Accent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l, chroma, _ := oklch(c)
+		if l < 0.5 || l > 0.78 || chroma < 0.05 || chroma > 0.2 {
+			t.Errorf("seed %s has lightness %.2f, chroma %.3f", d.Theme.Accent, l, chroma)
+		}
+	}
+	if len(points) != 4 || !strings.HasPrefix(d.Message, "THEME: #") {
+		t.Errorf("points seen %v, message %q", points, d.Message)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"slices"
 	"strconv"
 	"strings"
@@ -181,6 +182,13 @@ func readable(l, chroma, hue, ratio float64, on ...color) color {
 func oklch(c color) (l, chroma, hue float64) { return skin.OKLCH(c.rgba()) }
 
 // fromOKLCH gives up chroma, not lightness or hue, for a color that sRGB can't show.
+// randomTheme is a theme from a random hue and 1 to 4 points. The seed's lightness and chroma stay in
+// a band that reads as a color: neither murky nor washed out, neither gray nor neon.
+func randomTheme() *deck.Theme {
+	seed := fromOKLCH(0.55+rand.Float64()*0.17, 0.08+rand.Float64()*0.1, rand.Float64()*2*math.Pi)
+	return &deck.Theme{Accent: seed.hex(), Points: 1 + rand.IntN(4)}
+}
+
 func fromOKLCH(l, chroma, hue float64) color { return rgba(skin.FromOKLCH(l, chroma, hue)) }
 
 // painted is the palette of a theme's roles.
