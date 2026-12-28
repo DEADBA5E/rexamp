@@ -19,12 +19,12 @@ func main() {
 	withPlayer := flag.Bool("player", false, "with open: add a player beside a library")
 	inprocess := flag.Bool("inprocess", false, "with serve, play in this process instead of the shared audio process")
 	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), "usage: rekordbox [-volume 0.5] [-db library.cdb] [-paused] FILE\n       rekordbox browse [FOLDER]\n       rekordbox [-player] open FILE|LIBRARY.cdb  (open a new Rex tab)\n       rekordbox serve  (run by the Rex block)\n       rekordbox audio  (plays for rekordbox serve, which starts it)")
+		fmt.Fprintln(flag.CommandLine.Output(), "usage: rekordbox [-volume 0.5] [-db library.cdb] [-paused] FILE\n       rekordbox browse [FOLDER]\n       rekordbox [-player] open FILE|LIBRARY.cdb  (open a new Rex tab)\n       rekordbox serve  (run by the Rex block)\n       rekordbox audio  (plays for rekordbox serve, which starts it)\n       rekordbox cover [BLOCK]  (shows the playing track's cover art; c in the player opens it)")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
 	mode := flag.Arg(0)
-	if flag.NArg() < 1 || mode == "browse" && flag.NArg() > 2 || mode == "open" && flag.NArg() != 2 || mode != "browse" && mode != "open" && flag.NArg() > 1 {
+	if flag.NArg() < 1 || mode == "browse" && flag.NArg() > 2 || mode == "open" && flag.NArg() != 2 || mode == "cover" && flag.NArg() > 2 || mode != "browse" && mode != "open" && mode != "cover" && flag.NArg() > 1 {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -46,6 +46,8 @@ func main() {
 		if err == nil {
 			err = serve(context.Background(), os.Stdin, os.Stdout, *dbPath, audio)
 		}
+	case "cover":
+		err = cover(ctx, flag.Arg(1))
 	case "audio":
 		// ! The media keys reach the audio process through the main thread's run loop.
 		err = media.Main(func() error { return audiod.Run(ctx) })

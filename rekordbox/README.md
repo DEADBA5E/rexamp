@@ -44,8 +44,9 @@ rex block new noah.rekordbox.tree '{"path":"/music/library.cdb"}'
 4. **Waveform.** If a `.cdb` library above the file lists it, the waveform, beats, cues and phrases come from there. Otherwise the waveform is computed from the audio, and a track with no beat grid has its beats found in the audio while it plays.
 5. **Library.** The library block lists a `.cdb` file's tracks and sorts them by BPM or key. Drag tracks between blocks to build a playlist. Changes are saved straight away.
 6. **Sets.** The sets block walks through the playlists one by one, to star or archive every track.
+7. **Cover art.** `c` in the player opens a pane beside it that runs `rekordbox cover`, which shows the playing track's cover, embedded in the file or in its folder, and follows the player. It works in any terminal: `rekordbox cover` draws with kitty graphics or iTerm2 inline images where the terminal has them, else with colored half blocks. `REKORDBOX_COVER=kitty`, `iterm` or `blocks` picks one.
 
-[docs/keys.md](docs/keys.md) lists every key. The player block also has the methods `open`, `seek`, `toggle`, `play`, `pause` and `status`. `play` and `pause` set the state, so a script and a person cannot undo each other:
+[docs/keys.md](docs/keys.md) lists every key. The player block also has the methods `open`, `seek`, `toggle`, `play`, `pause`, `cover` and `status`. `play` and `pause` set the state, so a script and a person cannot undo each other:
 
 ```sh
 rex block call -b BLOCK open '{"path":"/music/other.flac","paused":true}'

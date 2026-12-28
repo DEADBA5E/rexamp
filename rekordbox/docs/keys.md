@@ -21,6 +21,7 @@ Each block's bottom row lists its most used keys, as many as fit, and ends with 
 | s | Star the playing track and go to the next one, or remove its star |
 | Shift+S | The same for `Best`, which also stars it |
 | e | Archive the playing track and go to the next one, or restore it if it is archived |
+| c | Open a pane beside the player that shows the cover art of the playing track, or close it. It draws with kitty graphics in Rex, Ghostty, kitty and WezTerm, with inline images in iTerm2, and with colored half blocks elsewhere |
 | Ctrl+Z | Undo the last change to the library |
 | q | Quit |
 | Media keys, headphone buttons, Now Playing (macOS) | Play, pause, next and previous track of the player used last; the Now Playing slider seeks |

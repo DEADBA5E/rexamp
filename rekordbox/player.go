@@ -79,6 +79,8 @@ type session struct {
 	sounding bool
 	// ! wrote, if set, is told of each change the player makes to a library.
 	wrote func(path string)
+	// ! cover, if set, opens or closes a pane beside the player that shows the cover art.
+	cover func() error
 }
 
 type resume struct {
@@ -185,6 +187,11 @@ func (s *session) handle(ctx context.Context, e ui.Event) (quit bool, err error)
 			return false, s.star(ctx)
 		case 'S':
 			return false, s.best(ctx)
+		case 'c':
+			if s.cover != nil {
+				return false, s.cover()
+			}
+			return false, nil
 		case ui.KeyUndo:
 			return false, s.undo(ctx)
 		}
@@ -359,7 +366,7 @@ func (s *session) listen(ctx context.Context) (<-chan string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return requests, control.Listen(ctx, socket, func(path string) string {
+	return requests, control.Listen(ctx, socket, func(path, _ string) string {
 		if path == "" {
 			return s.playing.Load().(string)
 		}

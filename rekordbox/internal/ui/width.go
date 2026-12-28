@@ -90,3 +90,8 @@ func fit(text string, width int) string {
 	b.WriteString(strings.Repeat(" ", room-used))
 	return b.String()
 }
+
+// ! TextWidth and Fit are textWidth and fit, for text drawn outside a Frame.
+func TextWidth(text string) int { return textWidth(text) }
+
+func Fit(text string, width int) string { return fit(text, width) }

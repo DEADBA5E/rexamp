@@ -97,7 +97,7 @@ func (m *Model) openHelp() [][]string {
 	if !m.HelpOpen {
 		return nil
 	}
-	return playerHelp.full(m.Width)
+	return m.help().full(m.Width)
 }
 
 func (m *Model) Render() []string { return m.Frame().Lines() }
@@ -116,7 +116,7 @@ func (m *Model) Frame() Frame {
 	m.header(rows[0])
 	m.footer(rows[l.footer], pos, total, l.help == nil)
 	for i, line := range l.help {
-		playerHelp.put(rows[l.helpTop+i], 0, line, i == 0)
+		m.help().put(rows[l.helpTop+i], 0, line, i == 0)
 	}
 	if perColumn == 0 {
 		return rows
@@ -237,6 +237,17 @@ func (m *Model) Button(e Event) (key rune, ok bool) {
 var playerHelp = help{actions: []string{"space pause", "←/→ 5s", "⇧ 30s", "0-9 jump", "[ ] cue", "b back", "n/p track", "r shuffle", "s star", "S best",
 	"e archive", "^z undo", "scroll zoom", "q quit"}}
 
+// ! coverHelp is playerHelp with c, for a player that can open a cover pane.
+var coverHelp = help{actions: slices.Insert(slices.Clone(playerHelp.actions), len(playerHelp.actions)-2, "c cover")}
+
+// ! help is the player's list of actions, with c only where it opens a cover pane.
+func (m *Model) help() help {
+	if m.Cover {
+		return coverHelp
+	}
+	return playerHelp
+}
+
 // ! footer draws the buttons, the time and the length, with the notice, or else the closed help centered, between them.
 func (m *Model) footer(row []cell, pos, total float64, short bool) {
 	if m.Message != "" {
@@ -274,8 +285,8 @@ func (m *Model) footer(row []cell, pos, total float64, short bool) {
 		put(row, from, "↺", gray)
 		put(row, from+2, "b", white)
 		put(row, from+4, back, gray)
-	} else if line := playerHelp.short(room); short && lineWidth(line) <= room {
-		playerHelp.put(row, max(from, (len(row)-lineWidth(line))/2), line, true)
+	} else if line := m.help().short(room); short && lineWidth(line) <= room {
+		m.help().put(row, max(from, (len(row)-lineWidth(line))/2), line, true)
 	}
 	put(row, len(row)-textWidth(end)-textWidth(mark), mark, white)
 	put(row, len(row)-textWidth(end), end, gray)

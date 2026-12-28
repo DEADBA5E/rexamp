@@ -82,6 +82,48 @@ local function open_player(block, path)
   if problem then rex.log("warn", "rekordbox: opening a player: " .. tostring(problem)) end
 end
 
+-- ! toggle_cover closes the cover pane this player opened, if it is still open, or else opens one on the
+-- ! player's right: a terminal running rekordbox cover for this player, a third of the width, without
+-- ! taking focus. The pane's ID lives in the block's state, so a reload still finds it. When the list of
+-- ! blocks can't be read, it does nothing rather than open a second pane.
+local function toggle_cover(block)
+  local session = session_of(block)
+  local open = block.state.cover
+  if open then
+    local list, problem = rex.call("session.list_blocks", { session_id = session })
+    if problem or not list then
+      rex.log("warn", "rekordbox: finding the cover: " .. tostring(problem))
+      return
+    end
+    for _, other in ipairs(list.blocks or {}) do
+      if other.block_id == open then
+        local _, closing = rex.call("block.close", { session_id = session, block_id = open })
+        if closing then
+          rex.log("warn", "rekordbox: closing the cover: " .. tostring(closing))
+        else
+          block.state.cover = nil
+        end
+        return
+      end
+    end
+    block.state.cover = nil
+  end
+  local reply, problem = rex.call("session.new_split", {
+    session_id = session,
+    anchor_id = block.id,
+    direction = "horizontal",
+    side = "after",
+    ratio = 0.67,
+    focus = false,
+    layout = { block = { flavor = "com.superlogical.terminal.shell", label = "cover", options = { shell = "none", command = { binary, "cover", block.id } } } },
+  })
+  if problem then
+    rex.log("warn", "rekordbox: opening the cover: " .. tostring(problem))
+    return
+  end
+  block.state.cover = ((reply or {}).block_ids or {})[1]
+end
+
 local function receive(line)
   local message = rex.json.decode(line)
   local block = blocks[message.block]
@@ -95,6 +137,7 @@ local function receive(line)
   -- ! Rex refuses API calls while it reads a process, so this waits for a callback of the block.
   if message.split then block:after(0.01, function() open_beside(block, message.split) end) end
   if message.player then block:after(0.01, function() open_player(block, message.player) end) end
+  if message.cover then block:after(0.01, function() toggle_cover(block) end) end
   if message.height then block.cache.rows = {} end
   for y, runs in pairs(message.rows or {}) do
     local spans = {}
@@ -291,7 +334,7 @@ for _, key in ipairs({ "left", "right" }) do
   bind(player, key, { key = key })
   bind(player, "shift+" .. key, { key = key, shift = true })
 end
-for _, key in ipairs({ "up", "down", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "+", "=", "-", "[", "]", "b", "n", "p", "r", "s", "e", "q" }) do bind(player, key, { key = key }) end
+for _, key in ipairs({ "up", "down", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "+", "=", "-", "[", "]", "b", "c", "n", "p", "r", "s", "e", "q" }) do bind(player, key, { key = key }) end
 bind(player, "space", { key = " " })
 bind(player, "shift+s", { key = "S" })
 bind(player, "ctrl+z", { key = "\26" })
@@ -390,6 +433,14 @@ player.methods.seek = {
     return {}
   end,
 }
+player.methods.cover = {
+  description = "Opens the cover art pane beside the player, or closes it, as the c key does.",
+  run = function(self)
+    self:after(0.01, function() toggle_cover(self) end)
+    return {}
+  end,
+}
+
 player.methods.toggle = {
   description = "Plays or pauses.",
   run = function(self)
