@@ -12,7 +12,7 @@ import (
 // ! The letters of Winamp's clutterbar. A stands for always on top, which in a terminal is a window of its own.
 const clutterLetters = "OAIDV"
 
-// ! clutterTips name what each letter of the clutterbar does, shown beside it while the pointer is on it.
+// ! clutterTips name what each letter of the clutterbar does, shown beside it while it is held down.
 var clutterTips = map[byte]string{'O': "key help", 'A': "own window", 'I': "track info", 'D': "pixels", 'V': "visualizer"}
 
 const (
@@ -160,7 +160,7 @@ func (m *Main) drawClutter(frame Frame) {
 		case letter == 'D' && m.looks.skin == nil:
 			at.fg = faint
 		}
-		// ! The letter under the pointer grows into its tip, drawn over whatever is to its right.
+		// ! The letter held grows into its tip, drawn over whatever is to its right.
 		if letter == m.hover {
 			tip := " " + string(letter) + " " + clutterTips[letter] + " "
 			frame.put(area.x+(area.w-1)/2-1, rows[i], fit(tip, m.width-area.x), c.screen)

@@ -242,16 +242,27 @@ func TestEqualizerDragPaintsBands(t *testing.T) {
 	}
 }
 
-// A clutterbar letter under the pointer grows into a short tip, and loses it when the pointer leaves.
+// A held clutterbar letter shows its tip; dragging reads the others, the letter under the
+// pointer at release is the one pressed, and releasing off the clutterbar presses nothing.
 func TestClutterbarTips(t *testing.T) {
 	m := view(t, "main", testDeck(t, "one"), 80, 12).(*Main)
 	area, rows, _ := m.clutter()
-	m.Handle(Event{Mouse: "move", X: area.x, Y: rows[2]})
-	if line := m.Frame().Text(); !strings.Contains(line, "I track info") {
-		t.Errorf("no tip for I: %q", line)
+	m.Handle(Event{Mouse: "press", X: area.x, Y: rows[0]})
+	if text := m.Frame().Text(); !strings.Contains(text, "O key help") || m.panel != "" {
+		t.Errorf("a press showed %q with panel %q, want the tip and nothing pressed", text, m.panel)
 	}
-	m.Handle(Event{Mouse: "move", X: m.width - 2, Y: rows[2]})
-	if strings.Contains(m.Frame().Text(), "track info") {
-		t.Error("the tip stayed after the pointer left")
+	m.Handle(Event{Mouse: "move", X: area.x, Y: rows[2]})
+	if !strings.Contains(m.Frame().Text(), "I track info") {
+		t.Error("dragging to I did not show its tip")
+	}
+	m.Handle(Event{Mouse: "release", X: area.x, Y: rows[2]})
+	if m.panel != panelInfo || strings.Contains(m.Frame().Text(), "track info") {
+		t.Errorf("release on I gave panel %q, or left the tip", m.panel)
+	}
+	m.Handle(Event{Mouse: "press", X: area.x, Y: rows[1]})
+	m.Handle(Event{Mouse: "move", X: m.width - 2, Y: rows[1]})
+	m.Handle(Event{Mouse: "release", X: m.width - 2, Y: rows[1]})
+	if m.Detach() || strings.Contains(m.Frame().Text(), "own window") {
+		t.Error("releasing off the clutterbar pressed A, or left its tip")
 	}
 }

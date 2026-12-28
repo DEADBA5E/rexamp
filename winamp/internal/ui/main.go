@@ -32,8 +32,10 @@ type Main struct {
 	panel string
 	// ! detach is set when the block's tab should move to a window of its own.
 	detach bool
-	// ! hover is the clutterbar letter under the pointer, or 0.
+	// ! hover is the clutterbar letter whose tip shows while one is held down, or 0.
 	hover byte
+	// ! armed is set while a press that began on a clutterbar letter is held.
+	armed bool
 }
 
 type mainLayout struct {
@@ -374,13 +376,23 @@ func (m *Main) Handle(e Event) {
 }
 
 func (m *Main) mouse(e Event) {
-	if e.Mouse == "move" {
+	// ! A clutterbar letter acts like a button: a press shows its tip, dragging shows the tip of the
+	// ! letter under the pointer, and the letter under it at release is the one pressed. Releasing
+	// ! off the clutterbar presses nothing.
+	if m.armed {
 		m.hover = m.clutterAt(e.X, e.Y)
+		if e.Mouse == "release" {
+			if m.hover != 0 {
+				m.clutterPress(m.hover)
+			}
+			m.armed, m.hover = false, 0
+		}
+		return
 	}
 	if e.Mouse == "press" {
 		if letter := m.clutterAt(e.X, e.Y); letter != 0 {
 			m.drag, m.held = "", ""
-			m.clutterPress(letter)
+			m.armed, m.hover = true, letter
 			return
 		}
 		// ! A click on a panel closes it, and reaches nothing underneath.
