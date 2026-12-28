@@ -29,7 +29,7 @@ var help = [][2]string{
 	{"e E", "equalizer on/off, next preset"},
 	{", .", "balance left, right"},
 	{"k K p", "next skin, no skin, pixels"},
-	{"O A I D V", "help, window, info, pixels, vis (with shift; o a i d alone)"},
+	{"o a i d V", "help, window, info, pixels, vis (V needs shift)"},
 	{"esc", "close"},
 }
 
