@@ -23,6 +23,8 @@ var help = [][2]string{
 	{"← →", "back, forward 5 seconds"},
 	{"↑ ↓", "volume"},
 	{"t d", "time left, visualizer"},
+	{"e E", "equalizer on/off, next preset"},
+	{", .", "balance left, right"},
 	{"k K i", "next skin, no skin, pixels"},
 	{"O A I D V", "help, window, info, pixels, vis (with shift; o a alone)"},
 	{"esc", "close"},

@@ -67,6 +67,15 @@ func (b *base) common(key string) bool {
 		d.Seek(d.Position() - seekStep)
 	case "right":
 		d.Seek(d.Position() + seekStep)
+	case "e":
+		d.ToggleEQ()
+	case "shift+e":
+		d.StepPreset(1)
+	// ! Balance moves in tenths, so it always comes back through the middle.
+	case ",":
+		d.SetBalance(d.Balance - 10)
+	case ".":
+		d.SetBalance(d.Balance + 10)
 	case "k":
 		b.looks.next(d, b.now())
 	case "shift+k":

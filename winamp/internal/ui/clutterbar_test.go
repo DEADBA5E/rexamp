@@ -188,3 +188,32 @@ func TestClutterbarKeys(t *testing.T) {
 		t.Error("plain i changed the panel")
 	}
 }
+
+// The equalizer and balance have keys in every window.
+func TestEqualizerAndBalanceKeys(t *testing.T) {
+	d := testDeck(t, "one")
+	for _, kind := range []string{"main", "equalizer", "playlist"} {
+		v := view(t, kind, d, 80, 12)
+		on := d.EQ.On
+		v.Handle(Event{Key: "e"})
+		if d.EQ.On == on {
+			t.Errorf("%s: e did not toggle the equalizer", kind)
+		}
+		preset := d.Preset
+		v.Handle(Event{Key: "shift+e"})
+		if d.Preset == preset || !d.EQ.On {
+			t.Errorf("%s: shift+e did not step to a preset with the equalizer on", kind)
+		}
+		d.SetBalance(0)
+		v.Handle(Event{Key: ","})
+		v.Handle(Event{Key: ","})
+		if d.Balance != -20 {
+			t.Errorf("%s: two commas left the balance at %d", kind, d.Balance)
+		}
+		v.Handle(Event{Key: "."})
+		v.Handle(Event{Key: "."})
+		if d.Balance != 0 {
+			t.Errorf("%s: back to the middle gave %d", kind, d.Balance)
+		}
+	}
+}
