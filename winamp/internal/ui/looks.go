@@ -26,6 +26,8 @@ type Looks struct {
 	// ! theme is the deck's theme that custom was painted from.
 	theme  *deck.Theme
 	custom *palette
+	// ! picked lists the skins shown before each random pick, so stepping back retraces them.
+	picked []string
 }
 
 func NewLooks() *Looks { return &Looks{colors: builtin} }
@@ -186,17 +188,31 @@ func (l *Looks) random(d *deck.Deck, now time.Time) {
 		return
 	}
 	rand.Shuffle(len(skins), func(i, j int) { skins[i], skins[j] = skins[j], skins[i] })
+	before := d.Skin
 	for _, f := range skins {
 		err := l.Choose(d, f, now)
 		if err == nil {
+			l.picked = append(l.picked, before)
 			return
 		}
 		d.Message = err.Error()
 	}
 }
 
-// next shows the skin after the one shown in the skins folder, or before it for a step of -1.
+// next shows the skin after the one shown in the skins folder, or before it for a step of -1. A step
+// back after random picks retraces them first; a step forward forgets them.
 func (l *Looks) next(d *deck.Deck, now time.Time, step int) {
+	if step < 0 && len(l.picked) > 0 {
+		back := l.picked[len(l.picked)-1]
+		l.picked = l.picked[:len(l.picked)-1]
+		if err := l.Choose(d, back, now); err != nil {
+			d.Message = err.Error()
+		}
+		return
+	}
+	if step > 0 {
+		l.picked = nil
+	}
 	skins := l.list(d)
 	if len(skins) == 0 {
 		d.Message = "No skins in " + shorten(l.folder(d)) + ". Put .wsz files there."

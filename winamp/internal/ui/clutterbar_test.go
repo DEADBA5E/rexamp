@@ -346,6 +346,12 @@ func TestRandomSkinAndPreviousPreset(t *testing.T) {
 	if d.Skin != first {
 		t.Errorf("k then j came to %q, want %q", d.Skin, first)
 	}
+	before := d.Skin
+	press(m, "shift+j", "shift+j")
+	press(m, "j", "j")
+	if d.Skin != before {
+		t.Errorf("j twice after two random picks came to %q, want %q", d.Skin, before)
+	}
 	for range 10 {
 		shown := d.Skin
 		press(m, "shift+j")
