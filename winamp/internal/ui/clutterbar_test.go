@@ -183,9 +183,30 @@ func TestClutterbarKeys(t *testing.T) {
 	if d.Message == "" {
 		t.Error("shift+d without a skin did not ask for one")
 	}
+	m.panel = ""
 	press(m, "i")
 	if m.panel != panelInfo {
-		t.Error("plain i changed the panel")
+		t.Error("plain i did not open the track info")
+	}
+}
+
+// A key that does something dismisses the key help; one that opens or closes a panel itself wins.
+func TestKeysDismissTheHelp(t *testing.T) {
+	d := testDeck(t, "one")
+	m := view(t, "main", d, 80, 12).(*Main)
+	press(m, "o")
+	press(m, "s")
+	if m.panel != "" || !d.Shuffle {
+		t.Errorf("s left panel %q, shuffle %v", m.panel, d.Shuffle)
+	}
+	press(m, "o")
+	press(m, "i")
+	if m.panel != panelInfo {
+		t.Errorf("i over the help gave panel %q", m.panel)
+	}
+	press(m, "o", "f13")
+	if m.panel != panelHelp {
+		t.Error("a key that does nothing dismissed the help")
 	}
 }
 

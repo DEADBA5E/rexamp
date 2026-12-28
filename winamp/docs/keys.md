@@ -12,7 +12,8 @@ These are Winamp's own keys, on the bottom row of the keyboard.
 | Left / Right | Back, forward 5 seconds (in the equalizer: choose a slider) |
 | k | Next skin in the skins folder |
 | Shift+K | No skin: the built-in look |
-| i | The skin's own pixels in the main window, or only its colors |
+| p | The skin's own pixels in the main window, or only its colors |
+| i | Track info, as the clutterbar's I (main window) |
 
 Play starts the track again if it is already playing.
 

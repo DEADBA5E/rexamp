@@ -373,6 +373,7 @@ func (m *Main) Handle(e Event) {
 		m.mouse(e)
 		return
 	}
+	before, handled := m.panel, true
 	switch e.Key {
 	case "up":
 		d.SetVolume(d.Volume + 2)
@@ -384,19 +385,23 @@ func (m *Main) Handle(e Event) {
 		m.remains = !m.remains
 	case "escape":
 		m.panel = ""
-	// ! The clutterbar's letters, shifted; o and a also work alone, being free in this window.
+	// ! The clutterbar's letters, shifted; o, a and i also work alone, being free in this window.
 	case "o", "shift+o":
 		m.clutterPress('O')
 	case "a", "shift+a":
 		m.clutterPress('A')
-	case "shift+i":
+	case "i", "shift+i":
 		m.clutterPress('I')
 	case "shift+d":
 		m.clutterPress('D')
 	case "shift+v":
 		m.clutterPress('V')
 	default:
-		m.common(e.Key)
+		handled = m.common(e.Key)
+	}
+	// ! A key that does something dismisses the key help, unless it opened or closed a panel itself.
+	if handled && before == panelHelp && m.panel == panelHelp {
+		m.panel = ""
 	}
 }
 
