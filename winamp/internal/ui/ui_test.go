@@ -168,7 +168,7 @@ func TestEqualizerSliders(t *testing.T) {
 		t.Errorf("the bottom of a slider is %v dB", d.Band(2))
 	}
 	press(q, "p")
-	if d.Preset != "Classical" || !d.EQ.On || !strings.Contains(q.Frame().Text(), "Classical") {
+	if d.Preset != "Flat" || !d.EQ.On || !strings.Contains(q.Frame().Text(), "Flat") {
 		t.Errorf("preset %q", d.Preset)
 	}
 	press(q, "f", "right", "up")

@@ -53,6 +53,8 @@ type settings struct {
 	Repeat  bool            `json:"repeat"`
 	EQ      audio.Equalizer `json:"eq"`
 	Preset  string          `json:"preset"`
+	// Custom is the last curve set by hand, kept as a stop in the preset cycle, or nil.
+	Custom *[10]float64 `json:"custom,omitempty"`
 	// Skin is the file of the skin shown, or empty for the built-in look.
 	Skin string `json:"skin,omitempty"`
 	// Pixels is whether the skin shows its own pixels, or only its colors.
@@ -551,16 +553,42 @@ func (d *Deck) Band(band int) float64 {
 	return d.EQ.Gains[band]
 }
 
-// StepPreset goes to the next or previous preset, and turns the equalizer on to hear it.
+// StepPreset goes to the next or previous preset, and turns the equalizer on to hear it. A curve set
+// by hand is kept as one more stop after the presets, so stepping away from it never loses it.
 func (d *Deck) StepPreset(direction int) {
+	d.keepCustom()
+	stops := len(Presets)
+	if d.Custom != nil {
+		stops++
+	}
 	at := slices.IndexFunc(Presets, func(p Preset) bool { return p.Name == d.Preset })
-	at = (max(at, 0) + direction + len(Presets)) % len(Presets)
-	d.Preset, d.EQ.Gains, d.EQ.On = Presets[at].Name, Presets[at].Gains, true
+	if at < 0 {
+		at = 0
+		if d.Custom != nil {
+			at = len(Presets)
+		}
+	}
+	at = (at + direction + stops) % stops
+	if at == len(Presets) {
+		d.Preset, d.EQ.Gains = "", *d.Custom
+	} else {
+		d.Preset, d.EQ.Gains = Presets[at].Name, Presets[at].Gains
+	}
+	d.EQ.On = true
 	d.apply()
+}
+
+// keepCustom saves the curve shown when it was set by hand, before a preset replaces it.
+func (d *Deck) keepCustom() {
+	if d.Preset == "" {
+		gains := d.EQ.Gains
+		d.Custom = &gains
+	}
 }
 
 // Flatten puts every slider in the middle.
 func (d *Deck) Flatten() {
+	d.keepCustom()
 	d.EQ = audio.Equalizer{On: d.EQ.On}
 	d.Preset = Presets[0].Name
 	d.apply()

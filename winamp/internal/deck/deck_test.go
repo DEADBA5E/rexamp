@@ -208,7 +208,7 @@ func TestSettingsComeBack(t *testing.T) {
 	}
 	back := newRig(t, file, 0)
 	if back.State() != Stopped || back.Current != 1 || len(back.Tracks) != 3 || back.Volume != 100 ||
-		back.Preset != "Classical" || back.EQ != r.EQ || back.Band(-1) != 4 {
+		back.Preset != "Flat" || back.EQ != r.EQ || back.Band(-1) != 4 || back.Custom == nil || back.Custom[3] != -5 {
 		t.Errorf("came back as %+v", back.settings)
 	}
 	if err := os.WriteFile(file, []byte("{"), 0o600); err != nil {
@@ -250,5 +250,32 @@ func TestFind(t *testing.T) {
 	}
 	if _, err := Find(filepath.Join(dir, ".hidden", "..", "none")); err == nil {
 		t.Error("a missing path was accepted")
+	}
+}
+
+// A curve set by hand is one more stop in the preset cycle, after the presets, so stepping
+// through the presets comes back to it.
+func TestPresetsKeepTheCustomCurve(t *testing.T) {
+	r := newRig(t, filepath.Join(t.TempDir(), "winamp.json"), 0)
+	r.SetBand(2, 7)
+	curve := r.EQ.Gains
+	r.StepPreset(1)
+	if r.Preset != Presets[0].Name {
+		t.Fatalf("after the custom curve came %q", r.Preset)
+	}
+	for range Presets {
+		r.StepPreset(1)
+	}
+	if r.Preset != "" || r.EQ.Gains != curve {
+		t.Errorf("a full cycle came back to %q %v, want the custom curve", r.Preset, r.EQ.Gains)
+	}
+	r.StepPreset(-1)
+	if r.Preset != Presets[len(Presets)-1].Name {
+		t.Errorf("before the custom curve is %q", r.Preset)
+	}
+	r.Flatten()
+	r.StepPreset(-1)
+	if r.Preset != "" || r.EQ.Gains != curve {
+		t.Error("flattening lost the custom curve")
 	}
 }
