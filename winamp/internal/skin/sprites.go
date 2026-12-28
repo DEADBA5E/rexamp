@@ -103,6 +103,13 @@ var (
 	AtTransport = []image.Point{{16, 88}, {39, 88}, {62, 88}, {85, 88}, {108, 88}, {136, 89}}
 	AtShuffle   = image.Pt(164, 89)
 	AtRepeat    = image.Pt(210, 89)
+
+	// MainCovered is the parts of main.bmp that its displays leave empty and that other bitmaps draw over.
+	MainCovered = []image.Rectangle{
+		image.Rect(0, 0, 275, 14), image.Rect(10, 22, 18, 65), Screen.Rectangle, TitleText, Kbps, KHz,
+		image.Rect(212, 41, 268, 53), Volume, Balance, image.Rect(219, 58, 265, 70), Position,
+		image.Rect(16, 88, 130, 106), image.Rect(136, 89, 158, 105), image.Rect(164, 89, 238, 104),
+	}
 )
 
 // The equalizer window.
@@ -123,6 +130,14 @@ var (
 	AtEQAuto    = image.Pt(40, 18)
 	AtEQPresets = image.Pt(217, 18)
 	AtEQGraph   = image.Pt(86, 17)
+	// EQCovered is the parts of eqmain.bmp that its title, buttons, graph and sliders draw over.
+	EQCovered = func() []image.Rectangle {
+		out := []image.Rectangle{
+			image.Rect(0, 0, 275, 14), image.Rect(14, 18, 40, 30), image.Rect(40, 18, 72, 30),
+			image.Rect(217, 18, 261, 30), image.Rect(86, 17, 199, 36),
+		}
+		return append(out, EQSliders...)
+	}()
 	// EQSliders are the preamp and the ten bands.
 	EQSliders = func() []image.Rectangle {
 		out := []image.Rectangle{image.Rect(21, 38, 21+14, 38+63)}
@@ -148,4 +163,10 @@ var (
 	PLBottomRight = sprite("pledit", 126, 72, 150, 38)
 	PLBottom      = sprite("pledit", 179, 0, 25, 38)
 	PLScrollThumb = sprite("pledit", 52, 53, 8, 18)
+	// PLMenuButton is the first of the four menu buttons at the bottom left: add, remove, select and misc.
+	PLMenuButton = sprite("pledit", 14, 80, 22, 18)
+	// PLMenuButtons is where PLBottomLeft has the four menu buttons.
+	PLMenuButtons = []image.Rectangle{
+		image.Rect(14, 80, 36, 98), image.Rect(43, 80, 65, 98), image.Rect(72, 80, 94, 98), image.Rect(101, 80, 123, 98),
+	}
 )

@@ -5,10 +5,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
 	"sort"
+	"strings"
 )
 
 func rgb(v uint32) color.RGBA { return color.RGBA{uint8(v >> 16), uint8(v >> 8), uint8(v), 255} }
@@ -278,3 +280,21 @@ const vis = `0,0,0, // background
 148,156,165
 150,150,150
 `
+
+// Flat is a whole skin in one color: every bitmap, every color of the playlist, and every color of the visualization.
+func Flat(v uint32) map[string][]byte {
+	files := map[string][]byte{}
+	for name, size := range map[string][2]int{
+		"main.bmp": {275, 116}, "titlebar.bmp": {344, 87}, "cbuttons.bmp": {136, 36}, "numbers.bmp": {99, 13},
+		"text.bmp": {155, 18}, "playpaus.bmp": {42, 9}, "monoster.bmp": {58, 24}, "posbar.bmp": {307, 10},
+		"volume.bmp": {68, 433}, "balance.bmp": {68, 433}, "shufrep.bmp": {92, 85}, "eqmain.bmp": {275, 315},
+		"pledit.bmp": {280, 186},
+	} {
+		files[name] = BMP24(NewCanvas(size[0], size[1], v))
+	}
+	hex := fmt.Sprintf("#%06X", v)
+	files["pledit.txt"] = []byte("[Text]\r\nNormal=" + hex + "\r\nCurrent=" + hex + "\r\nNormalBG=" + hex + "\r\nSelectedBG=" + hex + "\r\n")
+	line := fmt.Sprintf("%d,%d,%d\n", v>>16, v>>8&0xff, v&0xff)
+	files["viscolor.txt"] = []byte(strings.Repeat(line, 24))
+	return files
+}

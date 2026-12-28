@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"image"
 	"image/color"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -287,5 +288,45 @@ func TestSpritesAndSampling(t *testing.T) {
 	}
 	if Contrast(rgb(0), rgb(0xffffff)) < 20.9 || Contrast(rgb(0x777777), rgb(0x777777)) != 1 {
 		t.Error("contrast is off")
+	}
+}
+
+func TestSwatches(t *testing.T) {
+	// A dithered gray, a smaller patch of gold, and magic pink, which doesn't count.
+	c := skintest.NewCanvas(40, 20, 0x585858)
+	for y := range 20 {
+		for x := y % 2; x < 40; x += 2 {
+			c.Fill(x, y, 1, 1, 0x6a6a6a)
+		}
+	}
+	c.Fill(0, 0, 10, 10, 0xffd900)
+	c.Fill(30, 0, 10, 20, 0xff00ff)
+	s, err := Parse("test", skintest.Zip(map[string][]byte{"main.bmp": skintest.BMP24(c)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := s.Swatches(MainBackground, func(x, y int) bool { return x == 29 })
+	if len(got) != 2 {
+		t.Fatalf("swatches %v, want the gray and the gold", got)
+	}
+	gray, gold := got[0], got[1]
+	if l, chroma, _ := OKLCH(gray.RGBA); chroma > 0.01 || gray.R <= 0x58 || gray.R >= 0x6a {
+		t.Errorf("the texture is %v (lightness %.2f), not one gray between its two", gray.RGBA, l)
+	}
+	if gold.RGBA != rgb(0xffd900) || gold.Chroma() < 0.15 {
+		t.Errorf("the gold is %v", gold.RGBA)
+	}
+	// 30 columns of 20, less the one skipped and the 100 gold pixels.
+	if want := float64(29*20-100) / float64(29*20); math.Abs(gray.Share-want) > 1e-9 {
+		t.Errorf("the gray is %.3f of the pixels, want %.3f", gray.Share, want)
+	}
+}
+
+func TestOKLCHRoundTrip(t *testing.T) {
+	for _, v := range []uint32{0x000000, 0xffffff, 0x808080, 0xffd900, 0x00ffff, 0x3050ff, 0x123456} {
+		l, c, h := OKLCH(rgb(v))
+		if got := FromOKLCH(l, c, h); got != rgb(v) {
+			t.Errorf("%06x came back as %v", v, got)
+		}
 	}
 }
