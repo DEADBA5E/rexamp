@@ -269,3 +269,24 @@ func TestClutterbarTips(t *testing.T) {
 		t.Error("releasing off the clutterbar pressed A, or left its tip")
 	}
 }
+
+// The wheel turns what is under the pointer: the balance over its slider, the position over the
+// seek bar, and the volume anywhere else.
+func TestWheelTurnsWhatIsUnder(t *testing.T) {
+	d := testDeck(t, "one")
+	m := view(t, "main", d, 80, 12).(*Main)
+	l := m.layout()
+	volume := d.Volume
+	m.Handle(Event{Mouse: "wheelup", X: l.balance.x + 1, Y: l.balance.y})
+	if d.Balance != 5 || d.Volume != volume {
+		t.Errorf("over the balance: balance %d, volume %d", d.Balance, d.Volume)
+	}
+	m.Handle(Event{Mouse: "wheeldown", X: l.title.x, Y: l.title.y})
+	if d.Volume != volume-2 {
+		t.Errorf("elsewhere the volume went to %d", d.Volume)
+	}
+	m.Handle(Event{Mouse: "wheelup", X: l.seek.x + 3, Y: l.seek.y})
+	if d.Volume != volume-2 || d.Balance != 5 {
+		t.Error("over the seek bar of a stopped track the wheel moved the volume or balance")
+	}
+}

@@ -432,10 +432,8 @@ func (m *Main) mouse(e Event) {
 	}
 	d, l := m.deck, m.layout()
 	switch e.Mouse {
-	case "wheelup":
-		d.SetVolume(d.Volume + 2)
-	case "wheeldown":
-		d.SetVolume(d.Volume - 2)
+	case "wheelup", "wheeldown":
+		m.wheel(e, l)
 	case "press":
 		m.drag = ""
 		switch {
@@ -471,6 +469,34 @@ func (m *Main) mouse(e Event) {
 			d.Seek(m.seeking)
 		}
 		m.drag = ""
+	}
+}
+
+// wheel turns what is under the pointer: the balance, the position in the track, or else the volume.
+func (m *Main) wheel(e Event, l mainLayout) {
+	d, step := m.deck, 1
+	if e.Mouse == "wheeldown" {
+		step = -1
+	}
+	under := ""
+	switch {
+	case m.pixels() != nil:
+		x, y := place(skin.MainSize, m.width, m.height).native(e.X, e.Y)
+		under = part(x, y)
+	case l.balance.has(e.X, e.Y):
+		under = "balance"
+	case l.seek.has(e.X, e.Y):
+		under = "seek"
+	}
+	switch under {
+	case "balance":
+		d.SetBalance(d.Balance + 5*step)
+	case "seek":
+		if d.State() != deck.Stopped {
+			d.Seek(d.Position() + seekStep*float64(step))
+		}
+	default:
+		d.SetVolume(d.Volume + 2*step)
 	}
 }
 
