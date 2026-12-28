@@ -21,6 +21,19 @@ local function session_of(block)
   end
 end
 
+-- ! Rex can't size a window, so the torn-off one is shaped through macOS: Winamp's three windows
+-- ! stacked, narrow and tall. It needs Accessibility access for Rex Server; without it this does nothing.
+local shape_script = [[
+delay 0.4
+tell application "System Events" to tell (first process whose name is "Rex")
+  set size of front window to {560, 980}
+end tell
+]]
+
+local function shape()
+  rex.exec.start({ "osascript", "-e", shape_script }, { env = { PATH = rex.exec.login_path() } })
+end
+
 -- ! Moving a tab to a new window is an action of the Rex app, which the server asks it to do.
 local function detach(block)
   local apps = {}
@@ -44,7 +57,11 @@ local function detach(block)
     return problem
   end
   local problem = perform("client.tab.move_to_new_window")
-  if problem and tostring(problem):find("not_supported", 1, true) then problem = perform("client.window.close") end
+  if problem and tostring(problem):find("not_supported", 1, true) then
+    problem = perform("client.window.close")
+  elseif not problem then
+    shape()
+  end
   if problem then rex.log("warn", "winamp: moving the tab: " .. tostring(problem)) end
 end
 
