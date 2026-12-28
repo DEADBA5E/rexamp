@@ -94,9 +94,9 @@ func TestPaneButtonsTalkToThePlugin(t *testing.T) {
 	if !strings.Contains(main.Frame().Text(), "EQ") {
 		t.Fatal("no EQ button")
 	}
-	bottom := strings.Split(main.Frame().Text(), "\n")[11]
-	x := len([]rune(bottom[:strings.Index(bottom, "EQ")]))
-	h.script(t, `{"block":"m","mouse":"press","x":`+strconv.Itoa(x)+`,"y":11}`, `{"block":"m","mouse":"release","x":`+strconv.Itoa(x)+`,"y":11}`)
+	row := strings.Split(main.Frame().Text(), "\n")[4]
+	x := len([]rune(row[:strings.Index(row, "EQ")]))
+	h.script(t, `{"block":"m","mouse":"press","x":`+strconv.Itoa(x)+`,"y":4}`, `{"block":"m","mouse":"release","x":`+strconv.Itoa(x)+`,"y":4}`)
 	var asked []string
 	for _, u := range sent["m"] {
 		if u.Pane != "" {

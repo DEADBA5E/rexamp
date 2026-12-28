@@ -299,8 +299,9 @@ func TestPaneButtons(t *testing.T) {
 	d := testDeck(t, "one")
 	m := view(t, "main", d, 80, 12).(*Main)
 	l, c := m.layout(), m.colors()
-	if l.eq.x <= l.repeat.x+l.repeat.w || l.pl.x <= l.eq.x+l.eq.w || l.pl.x+l.pl.w > 80 || l.eq.y != l.repeat.y {
-		t.Fatalf("EQ at %+v and PL at %+v, after REPEAT at %+v", l.eq, l.pl, l.repeat)
+	// ! EQ and PL end the slider row, right of the balance, as in Winamp.
+	if l.eq.y != l.balance.y || l.eq.x <= l.balance.x+l.balance.w || l.pl.x <= l.eq.x+l.eq.w || l.pl.x+l.pl.w > 80 {
+		t.Fatalf("EQ at %+v and PL at %+v, after BAL at %+v", l.eq, l.pl, l.balance)
 	}
 	text := m.Frame().Text()
 	if !strings.Contains(text, "EQ") || !strings.Contains(text, "PL") {

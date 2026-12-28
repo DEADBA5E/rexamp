@@ -96,15 +96,16 @@ func (m *Main) layout() mainLayout {
 	l.info = rect{x, 2, right, 1}
 	l.volume = rect{x + 4, 4, max(4, right*5/9-5), 1}
 	after := l.volume.x + l.volume.w + 1
-	l.balance = rect{after + 4, 4, max(4, w-1-after-4), 1}
+	// ! EQ and PL sit at the end of the slider row, right of the balance, where Winamp has them.
+	l.pl = rect{w - 1 - 4, 4, 4, 1}
+	l.eq = rect{l.pl.x - 5, 4, 4, 1}
+	l.balance = rect{after + 4, 4, max(4, l.eq.x-1-after-4), 1}
 	for i := range transport {
 		l.buttons = append(l.buttons, rect{1 + i*6, bottom, 5, 1})
 	}
 	x = 1 + len(transport)*6 + 1
 	l.shuffle = rect{x, bottom, 9, 1}
 	l.repeat = rect{x + 10, bottom, 8, 1}
-	l.eq = rect{x + 19, bottom, 4, 1}
-	l.pl = rect{x + 24, bottom, 4, 1}
 	return l
 }
 
@@ -189,9 +190,9 @@ func (m *Main) Frame() Frame {
 	rows.button(c.main, l.repeat, "REPEAT", d.Repeat)
 	rows.button(c.main, l.eq, "EQ", m.panes.Equalizer)
 	rows.button(c.main, l.pl, "PL", m.panes.Playlist)
-	if x := l.pl.x + l.pl.w + 2; m.width-x > 10 {
+	if x := l.repeat.x + l.repeat.w + 2; m.width-x > 10 {
 		brand := "⚡ rexamp"
-		rows.put(m.width-1-utf8.RuneCountInString(brand)-1, l.pl.y+l.pl.h/2, brand, c.brand)
+		rows.put(m.width-1-utf8.RuneCountInString(brand)-1, l.repeat.y+l.repeat.h/2, brand, c.brand)
 	}
 	if m.panel != "" {
 		rows.fill(rect{0, 1, m.width, m.height - 1}, c.screen)
