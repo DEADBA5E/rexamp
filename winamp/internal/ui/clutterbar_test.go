@@ -217,3 +217,27 @@ func TestEqualizerAndBalanceKeys(t *testing.T) {
 		}
 	}
 }
+
+// A drag across the equalizer's bands paints a curve: every band passed is set, on the line
+// from where the drag started to where it ends, and the preamp is left alone.
+func TestEqualizerDragPaintsBands(t *testing.T) {
+	d := testDeck(t, "one")
+	q := view(t, "equalizer", d, 80, 12).(*Equalizer)
+	l := q.layout()
+	first, last := l.sliders[1], l.sliders[len(l.sliders)-1]
+	top, bottom := first.y, first.y+first.h-1
+	q.Handle(Event{Mouse: "press", X: first.x, Y: top})
+	q.Handle(Event{Mouse: "move", X: last.x + last.w/2 - 1, Y: bottom})
+	q.Handle(Event{Mouse: "release", X: last.x, Y: bottom})
+	if d.Band(0) <= 0 || d.Band(len(l.sliders)-2) >= 0 {
+		t.Errorf("ends are %v and %v, want high then low", d.Band(0), d.Band(len(l.sliders)-2))
+	}
+	for i := 1; i < len(l.sliders)-1; i++ {
+		if d.Band(i) > d.Band(i-1) {
+			t.Errorf("band %d rises (%v after %v) on a falling line", i, d.Band(i), d.Band(i-1))
+		}
+	}
+	if d.Band(-1) != 0 {
+		t.Errorf("the preamp moved to %v", d.Band(-1))
+	}
+}

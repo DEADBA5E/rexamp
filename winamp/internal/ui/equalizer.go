@@ -14,6 +14,8 @@ type Equalizer struct {
 	// ! band is the chosen slider: 0 is the preamp, and the bands follow.
 	band     int
 	dragging bool
+	// ! lastY is the row of the drag on the chosen slider, so a sideways drag can paint the bands between.
+	lastY int
 }
 
 var bandNames = []string{"PRE", "60", "170", "310", "600", "1K", "3K", "6K", "12K", "14K", "16K"}
@@ -190,15 +192,60 @@ func (q *Equalizer) mouse(e Event) {
 		}
 		for i, r := range l.sliders {
 			if r.has(e.X, e.Y) {
-				q.band, q.dragging = i, true
+				q.band, q.dragging, q.lastY = i, true, e.Y
 			}
 		}
 		q.dragTo(l, e.Y)
 	case "move":
-		q.dragTo(l, e.Y)
+		q.paint(l, e.X, e.Y)
 	case "release":
 		q.dragging = false
 	}
+}
+
+// paint follows a drag that started on a band: moving sideways onto other bands, within their
+// span, sets each one passed, its row taken on the line from where the drag was to where it is, as Winamp lets a
+// curve be drawn across the sliders. The preamp is only ever dragged on its own.
+func (q *Equalizer) paint(l eqLayout, x, y int) {
+	if !q.dragging {
+		return
+	}
+	to := q.band
+	// ! Outside the bands' span the drag stays on its band, so it can leave the sliders sideways.
+	span := x >= l.sliders[1].x && x < l.sliders[len(l.sliders)-1].x+l.sliders[len(l.sliders)-1].w
+	if q.band > 0 && span {
+		best := math.MaxInt
+		for i := 1; i < len(l.sliders); i++ {
+			r := l.sliders[i]
+			if gap := abs(x - (r.x + r.w/2)); gap < best {
+				best, to = gap, i
+			}
+		}
+	}
+	from, fromY := q.band, q.lastY
+	step := 1
+	if to < from {
+		step = -1
+	}
+	for i := from; ; i += step {
+		row := y
+		if to != from {
+			row = fromY + (y-fromY)*(i-from)/(to-from)
+		}
+		q.band = i
+		q.dragTo(l, row)
+		if i == to {
+			break
+		}
+	}
+	q.lastY = y
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
 }
 
 func (q *Equalizer) dragTo(l eqLayout, y int) {
