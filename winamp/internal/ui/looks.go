@@ -195,7 +195,8 @@ func (l *Looks) random(d *deck.Deck, now time.Time) {
 	}
 }
 
-func (l *Looks) next(d *deck.Deck, now time.Time) {
+// next shows the skin after the one shown in the skins folder, or before it for a step of -1.
+func (l *Looks) next(d *deck.Deck, now time.Time, step int) {
 	skins := l.list(d)
 	if len(skins) == 0 {
 		d.Message = "No skins in " + shorten(l.folder(d)) + ". Put .wsz files there."
@@ -203,7 +204,7 @@ func (l *Looks) next(d *deck.Deck, now time.Time) {
 	}
 	at := slices.Index(skins, d.Skin)
 	for range skins {
-		at = (at + 1) % len(skins)
+		at = (at + step + len(skins)) % len(skins)
 		if err := l.Choose(d, skins[at], now); err == nil {
 			return
 		} else {

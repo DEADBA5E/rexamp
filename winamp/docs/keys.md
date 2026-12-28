@@ -13,7 +13,8 @@ These are Winamp's own keys, on the bottom row of the keyboard.
 | k | Next skin in the skins folder |
 | Shift+W | Previous equalizer preset, in any window (Shift+E is the next) |
 | Shift+T | A random theme: a random color, 1 to 4 points |
-| j | A random skin (main and equalizer; in the playlist j jumps) |
+| j | Previous skin in the skins folder (main and equalizer; in the playlist j jumps) |
+| Shift+J | A random skin |
 | Shift+K | No skin: the built-in look |
 | d, click D | The skin's own pixels in the main window, or only its colors |
 | i | Track info, as the clutterbar's I (main window) |
