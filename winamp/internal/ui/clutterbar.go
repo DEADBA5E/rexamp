@@ -25,11 +25,11 @@ var help = [][2]string{
 	{"space s r", "play/pause, shuffle, repeat"},
 	{"← →", "back, forward 5 seconds"},
 	{"↑ ↓", "volume"},
-	{"t d", "time left, visualizer"},
+	{"t f", "time left, visualizer"},
 	{"e E", "equalizer on/off, next preset"},
 	{", .", "balance left, right"},
 	{"k K p", "next skin, no skin, pixels"},
-	{"O A I D V", "help, window, info, pixels, vis (with shift; o a i alone)"},
+	{"O A I D V", "help, window, info, pixels, vis (with shift; o a i d alone)"},
 	{"esc", "close"},
 }
 

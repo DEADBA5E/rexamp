@@ -23,7 +23,7 @@ Play starts the track again if it is already playing.
 | --- | --- |
 | Up / Down, scroll | Volume |
 | t, click the clock | Show the time passed or the time left |
-| d, click the spectrum | Spectrum, oscilloscope or nothing |
+| f, click the spectrum | Spectrum, oscilloscope or nothing |
 | Drag the long slider | Seek, once you let go |
 | Drag VOL or BAL | Volume, balance |
 | Click O, I | Key help, track info. Click again or press Escape to close |

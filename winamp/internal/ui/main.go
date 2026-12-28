@@ -379,20 +379,20 @@ func (m *Main) Handle(e Event) {
 		d.SetVolume(d.Volume + 2)
 	case "down":
 		d.SetVolume(d.Volume - 2)
-	case "d":
+	case "f":
 		m.display = (m.display + 1) % displays
 	case "t":
 		m.remains = !m.remains
 	case "escape":
 		m.panel = ""
-	// ! The clutterbar's letters, shifted; o, a and i also work alone, being free in this window.
+	// ! The clutterbar's letters, shifted; o, a, i and d also work alone, being free in this window.
 	case "o", "shift+o":
 		m.clutterPress('O')
 	case "a", "shift+a":
 		m.clutterPress('A')
 	case "i", "shift+i":
 		m.clutterPress('I')
-	case "shift+d":
+	case "d", "shift+d":
 		m.clutterPress('D')
 	case "shift+v":
 		m.clutterPress('V')

@@ -208,6 +208,19 @@ func TestKeysDismissTheHelp(t *testing.T) {
 	if m.panel != panelHelp {
 		t.Error("a key that does nothing dismissed the help")
 	}
+	before := m.display
+	press(m, "f")
+	if m.display == before {
+		t.Error("f did not change the visualizer")
+	}
+	press(m, "d")
+	if d.Message == "" {
+		t.Error("d without a skin did not ask for one")
+	}
+	press(m, "o", "f14")
+	if m.panel != panelHelp {
+		t.Error("a key that does nothing dismissed the help")
+	}
 }
 
 // The equalizer and balance have keys in every window.
